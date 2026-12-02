@@ -19,13 +19,23 @@ class Loaded:
     folder: Path  # where its files are (a tabular model's preprocessor, ...)
 
 
-def load(model: str | Path, task: str, revision: str | None = None, token: str | None = None) -> Loaded:
-    """`model` (a released name, a Hugging Face repo id or a folder) for `task`: its network, config and folder."""
-    folder = resolve(model, revision, token)
+def load(
+    model: str | Path,
+    task: str,
+    revision: str | None = None,
+    token: str | None = None,
+    *,
+    accept_license: bool = False,
+    license_token: str | None = None,
+    local_files_only: bool = False,
+) -> Loaded:
+    """`model` (a released name, a Hugging Face repo id or a folder) for `task`: its network (in eval mode), config and
+    folder."""
+    folder = resolve(model, revision, token, accept_license=accept_license, license_token=license_token, local_files_only=local_files_only)
     config = read_config(folder)
     check_version(config, __version__)
     arch = registry.get(config.get("architecture"), task)
     verify(folder, config)
     net = arch.build(config.get("model", {}))
     net.load_state_dict(load_weights(folder))
-    return Loaded(net, config, folder)
+    return Loaded(net.eval(), config, folder)

@@ -5,13 +5,24 @@ Each task lives in its own subpackage (yhatmodels.ts: time-series forecasting) a
 `import yhatmodels` stays light as tasks are added.
 """
 
-__version__ = "0.1.1"
+__version__ = "0.1.2"
 
 from yhatmodels.catalog import list_models
-from yhatmodels.licensing import accept_license
+from yhatmodels.errors import LicenseNotAcceptedError, ModelLoadError, YHatModelsError
+from yhatmodels.licensing import accept_license, license_url
 
 _LAZY = {"ChakraTS": "yhatmodels.ts", "plot_forecast": "yhatmodels.ts"}  # name -> the task module that has it
-__all__ = ["ChakraTS", "__version__", "accept_license", "list_models", "plot_forecast"]
+__all__ = [
+    "ChakraTS",
+    "LicenseNotAcceptedError",
+    "ModelLoadError",
+    "YHatModelsError",
+    "__version__",
+    "accept_license",
+    "license_url",
+    "list_models",
+    "plot_forecast",
+]
 
 
 def __getattr__(name: str):

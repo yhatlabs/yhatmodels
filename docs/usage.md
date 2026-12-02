@@ -46,6 +46,8 @@ fc = model.forecast(df, h=24, known=["price"], future=future)  # future: id, tim
 - **Presets:** `preset="pro"` (the default) reads the series at every patch size the model knows and averages the
   forecasts, for horizons up to 400 steps; `preset="fast"` reads it at the model's own patch size only, several times
   faster on long histories.
+- **Long histories on CPU:** `max_context=8192` reads the last 8,192 steps of each history instead of the model's
+  32,768: "pro" is then several times faster on CPU for long histories, and forecasts can differ slightly from the full window.
 - **Related series:** `cross_series=True` reads single-target series without covariates 16 at a time (or pass a group
   size), so the model can learn from their neighbours.
 - **Devices:** NVIDIA GPUs run in bf16, as the model was trained. Large batches are split into passes sized for the
@@ -110,9 +112,42 @@ yhatmodels accept-license ChakraTS-OS-10M
 Files are CSV or Parquet in long format; `--id-col`, `--time-col`, `--target-col`, `--past`, `--known`, `--freq`,
 `--preset` and `--cross-series` work as in Python.
 
+## For library authors
+
+Wrapping ChakraTS in a forecasting library (as sktime, Darts or skforecast do with other models) uses a few extra pieces:
+
+```python
+from yhatmodels import ChakraTS
+
+# tests: an untrained model with random weights, no download and no license (Apache-2.0 code)
+model = ChakraTS.from_config(seed=0)
+model.save("tiny/")  # a folder ChakraTS.from_pretrained("tiny/") loads offline
+
+# loading: the library's own license-acceptance setting stands for the user's acceptance
+model = ChakraTS.from_pretrained("ChakraTS-OS-10M", accept_license=True)
+model = ChakraTS.from_pretrained("ChakraTS-OS-10M", local_files_only=True)  # cache only, never download
+
+model.quantile_levels  # the 21 native levels, increasing
+
+# training loops: one differentiable pass on tensors, quantiles in data units at model.quantile_levels
+q = model.quantiles(target, h, past=past, future=future)  # (B, C, L), (B, P, L), (B, F, L + h) -> (B, C, h, Q)
+```
+
+- `YHATMODELS_NONINTERACTIVE=1` never opens a browser or waits for a person (docs builds, executed notebooks, test
+  suites): without an accepted license it fails at once with the steps. `YHATMODELS_ACCEPT_LICENSE=1` accepts it, like
+  `accept_license=True`.
+- `license_token=` passes a yhatlabs.com license token in place of `YHAT_MODELS_TOKEN`; `token=` stays the Hugging Face
+  token.
+- A model pickles with its weights on CPU, so it unpickles on a machine without the GPU it ran on.
+- Leading missing values (padding series to one length) don't change a forecast.
+- `forecast()` returns the requested levels sorted and without duplicates; reorder them in the wrapper if your API
+  promises the caller's order.
+- The names of `from_pretrained`, `from_config`, `forecast`, `quantiles` and their arguments are kept; anything renamed
+  is deprecated first.
+
 ## Limits
 
 - Forecasts are quantiles; there are no sample paths.
 - No static covariates (per-series attributes such as a store's size).
-- The model reads at most the last 32,768 steps of a history.
+- The model reads at most the last 32,768 steps of a history (fewer with `max_context=`).
 - Horizons longer than 768 steps are forecast in blocks, each continuing from the median of the one before.

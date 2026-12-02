@@ -17,6 +17,7 @@ dependencies = [
   "safetensors>=0.4",
   "huggingface_hub>=0.23",
   "pandas>=2.0",
+  "brotli>=1.2",  # huggingface_hub 2.x decodes brotli downloads with an API older brotli lacks (#4)
 ]
 keywords = ["time series", "forecasting", "foundation model", "probabilistic forecasting"]
 classifiers = [
@@ -29,6 +30,7 @@ classifiers = [
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
   "Topic :: Scientific/Engineering :: Artificial Intelligence",
   "Typing :: Typed",
 ]

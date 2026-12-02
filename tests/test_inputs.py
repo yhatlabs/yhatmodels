@@ -111,7 +111,10 @@ def test_long_histories_fill_a_pass_with_fewer_rows():
 def test_the_device_is_cuda_then_the_apple_gpu_then_cpu(monkeypatch):
     monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
     monkeypatch.setattr(torch.backends.mps, "is_available", lambda: True)
+    monkeypatch.setattr(fc, "_mps_runs_the_model", lambda: True)
     assert fc._default_device() == "mps"
+    monkeypatch.setattr(fc, "_mps_runs_the_model", lambda: False)  # an older torch without an operation the model needs
+    assert fc._default_device() == "cpu"
     monkeypatch.setattr(torch.backends.mps, "is_available", lambda: False)
     assert fc._default_device() == "cpu"
 

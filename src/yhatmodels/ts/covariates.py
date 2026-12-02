@@ -66,11 +66,17 @@ def rows(covariates: dict | np.ndarray | None, target: np.ndarray, encode: bool 
     if not items:
         return None
     single = np.atleast_2d(target).shape[0] == 1
+    seen = np.isfinite(np.atleast_2d(target)).any(axis=0)
+    lead = int(np.argmax(seen)) if seen.any() else 0  # steps before the first target value: padding, not history
     out = []
     for v in items:
         if is_categorical(v):
             c = codes(v)
-            out.append(target_encode(np.atleast_2d(target)[0], c) if encode and single else c)
+            enc = target_encode(np.atleast_2d(target)[0], c) if encode and single else c
+            if lead and encode and single:  # a missing category is a category inside the history, but missing in padding
+                enc = enc.copy()
+                enc[:lead][np.isnan(c[:lead])] = np.nan
+            out.append(enc)
         else:
             out.append(numeric(v))
     return np.stack(out)
