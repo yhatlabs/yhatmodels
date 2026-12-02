@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.3
+
+- Fixed: forecasts and `quantiles()` failed when torch's default dtype is float64, as when a training library (Darts,
+  PyTorch Lightning) works with float64 data.
+- `model.to(device)` moves a loaded model to another device.
+
 ## 0.1.2
 
 For forecasting libraries that wrap ChakraTS (sktime, Darts, skforecast, AutoGluon, TabTune), and fixes found on the way.

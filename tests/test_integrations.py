@@ -200,3 +200,28 @@ def test_padding_with_missing_text_covariates_changes_nothing():
     padded = np.concatenate([np.full(50, np.nan, np.float32), y])
     day_padded = np.concatenate([np.full(50, None, object), day.astype(object)])
     np.testing.assert_array_equal(m.forecast(padded, 6, known={"day": day_padded}), want)
+
+
+@pytest.fixture
+def float64_default():
+    before = torch.get_default_dtype()
+    torch.set_default_dtype(torch.float64)  # what Lightning does for float64 data
+    yield
+    torch.set_default_dtype(before)
+
+
+def test_works_when_torchs_default_dtype_is_float64(float64_default):
+    m = ChakraTS.from_config(device="cpu")
+    y = _series(120)
+    assert np.isfinite(m.forecast(y, 6, preset="pro")).all()
+    assert torch.isfinite(m.quantiles(torch.tensor(y)[None, None], 6)).all()
+    m.net.double()
+    assert m.quantiles(torch.tensor(y, dtype=torch.float64)[None, None], 6).dtype == torch.float64
+    assert np.isfinite(m.forecast(y, 6)).all()
+
+
+def test_to_moves_the_model():
+    m = ChakraTS.from_config(device="cpu")
+    assert m.to("cpu") is m and m.device == "cpu" and next(m.net.parameters()).device.type == "cpu"
+    with pytest.raises(ValueError):
+        m.to("cuda:99")

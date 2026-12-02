@@ -58,10 +58,11 @@ def _mps_runs_the_model() -> bool:
     """Older torch builds run on Apple GPUs without an operation the model needs (scatter_reduce): those use the CPU."""
     if not _MPS_OK:
         try:
-            x = torch.zeros(2, device="mps")
-            x.scatter_reduce(0, torch.tensor([0, 0], device="mps"), torch.ones(2, device="mps"), reduce="amin", include_self=False)
+            x = torch.zeros(2, device="mps", dtype=torch.float32)
+            ones = torch.ones(2, device="mps", dtype=torch.float32)
+            x.scatter_reduce(0, torch.tensor([0, 0], device="mps"), ones, reduce="amin", include_self=False)
             _MPS_OK.append(True)
-        except (NotImplementedError, RuntimeError):
+        except (NotImplementedError, RuntimeError, TypeError):
             _MPS_OK.append(False)
     return _MPS_OK[0]
 
@@ -153,13 +154,19 @@ class ChakraTS:
         settings = dict(TINY_CONFIG if model is None else model)
         with torch.random.fork_rng(devices=[]):  # built on CPU: only the CPU generator is used, and it is restored
             torch.random.default_generator.manual_seed(seed)
-            net = ChakraTSNet(Config.from_dict(settings))
+            net = ChakraTSNet(Config.from_dict(settings)).float()
             with torch.no_grad():  # some layers start at zero; a little noise makes the outputs differ between inputs
                 for p in net.parameters():
                     p.add_(0.02 * torch.randn_like(p))
         config = {"architecture": "chakrats_v1", "model_name": "ChakraTS-random", "license": "apache-2.0", "model": settings,
                   "inference": {"max_context": 512, "default_preset": "pro"}}  # fmt: skip
         return cls(net.eval(), config, device)
+
+    def to(self, device: str) -> ChakraTS:
+        """Move the model to `device` ("cuda", "cuda:1", "mps" or "cpu"); returns the model."""
+        self.device = _check_device(device)
+        self.net = self.net.to(self.device)
+        return self
 
     @property
     def quantile_levels(self) -> list[float]:

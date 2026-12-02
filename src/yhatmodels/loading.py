@@ -36,6 +36,6 @@ def load(
     check_version(config, __version__)
     arch = registry.get(config.get("architecture"), task)
     verify(folder, config)
-    net = arch.build(config.get("model", {}))
+    net = arch.build(config.get("model", {})).float()  # float32 as released, whatever torch's default dtype
     net.load_state_dict(load_weights(folder))
     return Loaded(net.eval(), config, folder)
