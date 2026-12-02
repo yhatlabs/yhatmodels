@@ -191,7 +191,7 @@ class ChakraTSNet(nn.Module):
             if i != m:
                 j = i - 1 if i > m else i + 1
                 gaps[i] = abs(cfg.levels[i] - cfg.levels[j])
-        self.register_buffer("gaps", torch.tensor(gaps), persistent=False)
+        self.register_buffer("gaps", torch.tensor(gaps, dtype=torch.float32), persistent=False)
 
     # ---- inputs ---------------------------------------------------------------------------------------------------
     def scale(self, values, observed, role, patch):
@@ -226,7 +226,7 @@ class ChakraTSNet(nn.Module):
         blocks = feats.shape[-1] // p
 
         def w(m):
-            return torch.cat([m[:, k * base : (k + 1) * base] @ rs for k in range(blocks)], 1)
+            return torch.cat([m[:, k * base : (k + 1) * base] @ rs.to(m.dtype) for k in range(blocks)], 1)
 
         return F.linear(F.silu(F.linear(feats, w(e.a.weight), e.a.bias)), e.b.weight, e.b.bias) + F.linear(
             feats, w(e.skip.weight), e.skip.bias
@@ -240,7 +240,7 @@ class ChakraTSNet(nn.Module):
         n = obs_patch.shape[1]
         # in float (exact: at most 32,768 patches): Apple GPUs before torch 2.8 have no int64 scatter_reduce
         first = torch.where(obs_patch.any(-1), obs_patch.float().argmax(-1), 0).float()
-        gfirst = torch.full((int(group.max()) + 1,), float(n), device=first.device)
+        gfirst = torch.full((int(group.max()) + 1,), float(n), device=first.device, dtype=first.dtype)
         gfirst = gfirst.scatter_reduce(0, group, first, reduce="amin", include_self=False)
         pos = torch.arange(n, device=observed.device)[None, :] - gfirst[group][:, None].long()
         started = obs_patch.long().cumsum(-1) > 0
