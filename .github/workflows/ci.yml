@@ -5,10 +5,17 @@ on:
   pull_request:
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
-        python: ["3.10", "3.12", "3.13"]
+        os: [ubuntu-latest]
+        python: ["3.10", "3.11", "3.12", "3.13", "3.14"]
+        include:
+          - os: macos-latest
+            python: "3.12"
+          - os: windows-latest
+            python: "3.12"
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v7
@@ -23,4 +30,13 @@ jobs:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v7
       - run: uv venv -p 3.11 && uv pip install torch --index-url https://download.pytorch.org/whl/cpu && uv pip install -e . pytest
+      - run: uv run --no-sync pytest -q
+  lowest:
+    # the oldest versions pyproject.toml allows: libraries that wrap yhatmodels test against their own minimums
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+      # torch 2.4.0 as a CPU wheel first (the lowest resolution would otherwise pick the CUDA build and its GPU libraries)
+      - run: uv venv -p 3.10 && uv pip install "torch==2.4.0" --index-url https://download.pytorch.org/whl/cpu && uv pip install --resolution lowest-direct -e . "pytest>=8"
       - run: uv run --no-sync pytest -q

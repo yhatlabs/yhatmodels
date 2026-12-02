@@ -67,6 +67,7 @@ class Predictor:
     @torch.no_grad()
     def predict(self, series: list[Series], horizon: int, levels=(0.1, 0.5, 0.9)) -> list[np.ndarray]:
         """-> per series, (n_target, horizon, len(levels)) raw-scale quantiles."""
+        series = [trim_leading_missing(s) for s in series]
         native = np.array(self.cfg.levels)
         out = self._native(series, horizon)
         hists = [np.atleast_2d(s.target) for s in series]
@@ -146,11 +147,13 @@ class Predictor:
                 for r in fut:
                     rows.append(_place(r[: fut.shape[1] - h][-n_ctx * p :], width, n_ctx * p, r[fut.shape[1] - h :]))
                     group.append(gi), role.append(FUTURE), owner.append(-1)
-        v = torch.tensor(np.stack(rows), device=self.device)
+        wide = next(self.model.parameters()).dtype == torch.float64  # a training loop converted it
+        dtype = torch.float64 if wide else torch.float32
+        v = torch.tensor(np.stack(rows), device=self.device, dtype=dtype)
         g = torch.tensor(group, device=self.device)
         r = torch.tensor(role, device=self.device)
         cuda = str(self.device).startswith("cuda")
-        with torch.autocast("cuda", dtype=torch.bfloat16, enabled=cuda and not self.fp32):
+        with torch.autocast("cuda", dtype=torch.bfloat16, enabled=cuda and not self.fp32 and dtype == torch.float32):
             pred, loc, sc, _ = self.model(v, g, r, patch=self.patch)
         cut = n_ctx - 1  # the last context token forecasts the horizon, in its own frame
         q = pred[:, cut : cut + hp].reshape(len(rows), hp * p, -1)[:, :h]
@@ -160,6 +163,22 @@ class Predictor:
         raw = (lo + s_ * unsquash(q)).float().cpu().numpy()
         own = np.array(owner)
         return [raw[own == gi] for gi in range(len(series))]
+
+
+def trim_leading_missing(s: Series) -> Series:
+    """The series from its first step with anything observed (target or covariates): steps before it are padding to a
+    common length, not history, so they change nothing about the forecast, including which patch sizes read it."""
+    t = np.atleast_2d(s.target)
+    seen = np.isfinite(t).any(axis=0)
+    for cov in (s.past, s.future):
+        if cov is not None:
+            seen = seen | np.isfinite(np.atleast_2d(cov)[:, : t.shape[1]]).any(axis=0)
+    k = int(np.argmax(seen)) if seen.any() else 0
+    if k == 0:
+        return s
+    past = None if s.past is None else np.atleast_2d(s.past)[:, k:]
+    future = None if s.future is None else np.atleast_2d(s.future)[:, k:]
+    return Series(t[:, k:], past, future)
 
 
 def _len(s: Series) -> int:

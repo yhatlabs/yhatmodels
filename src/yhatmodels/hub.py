@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -24,7 +25,23 @@ CONFIG, WEIGHTS, INDEX = "config.json", "model.safetensors", "model.safetensors.
 DOWNLOAD = [CONFIG, "model*.safetensors", INDEX, "LICENSE*", "NOTICE*"]
 
 
-def resolve(model: str | Path, revision: str | None = None, token: str | None = None) -> Path:
+def _offline() -> bool:
+    """Offline as huggingface_hub sees it: HF_HUB_OFFLINE / TRANSFORMERS_OFFLINE, read now or at its import."""
+    from huggingface_hub import constants
+
+    env = any(os.environ.get(v, "").strip().lower() in ("1", "true", "yes", "on") for v in ("HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE"))
+    return env or bool(getattr(constants, "HF_HUB_OFFLINE", False))
+
+
+def resolve(
+    model: str | Path,
+    revision: str | None = None,
+    token: str | None = None,
+    *,
+    accept_license: bool = False,
+    license_token: str | None = None,
+    local_files_only: bool = False,
+) -> Path:
     """A local folder as it is; otherwise a released model's short name or a Hugging Face repo id: the copy already in
     the Hugging Face cache (no network: downloaded before means accepted before), else downloaded after its license has
     been accepted when the license asks for that (yhatmodels.licensing). Returns the folder."""
@@ -49,8 +66,11 @@ def resolve(model: str | Path, revision: str | None = None, token: str | None = 
     repo = entry["repo"] if entry else name
     if (cached := _cached(repo, revision)) is not None:
         return cached
+    if local_files_only or _offline():
+        why = "local_files_only=True" if local_files_only else "HF_HUB_OFFLINE is set"
+        raise ModelLoadError(f"{name} is not in the local Hugging Face cache and downloads are off ({why}). Download it once first.")
     if entry:
-        ensure_accepted(repo, entry["license"])  # known without a network call
+        ensure_accepted(repo, entry["license"], accept=accept_license, token=license_token)  # known without a network call
     try:
         with _without_token_hint():
             head = Path(snapshot_download(repo, revision=revision, token=token, allow_patterns=[CONFIG]))
@@ -58,7 +78,7 @@ def resolve(model: str | Path, revision: str | None = None, token: str | None = 
         raise ModelLoadError(f"{name} is not a model yhatmodels can find (no such repository, or a private one). {what}") from None
     config = read_config(head)
     if not entry:  # another repository: its config.json names the license
-        ensure_accepted(repo, config.get("license"))
+        ensure_accepted(repo, config.get("license"), accept=accept_license)
     with _without_token_hint():
         folder = Path(snapshot_download(repo, revision=revision, token=token, allow_patterns=[*DOWNLOAD, *config.get("files", [])]))
     _check_files(folder)

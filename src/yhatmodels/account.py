@@ -9,6 +9,7 @@ they work offline.
 
 The token (`yhm_...`) only proves the acceptance: it cannot call the paid API. An API key works in its place.
 Environment: YHAT_MODELS_TOKEN (or YHAT_API_KEY) for CI; YHATMODELS_NO_BROWSER=1 to never open a browser;
+YHATMODELS_NONINTERACTIVE=1 to never open a browser or wait for input (fail with the steps instead);
 YHAT_API_URL and YHAT_SITE_URL to point at a test deployment.
 """
 
@@ -29,6 +30,7 @@ from pathlib import Path
 from yhatmodels.errors import LicenseNotAcceptedError
 
 TOKEN_ENV, KEY_ENV, NO_BROWSER_ENV = "YHAT_MODELS_TOKEN", "YHAT_API_KEY", "YHATMODELS_NO_BROWSER"
+NONINTERACTIVE_ENV = "YHATMODELS_NONINTERACTIVE"  # never open a browser or wait for a person: fail with the steps instead
 WAIT_S = 600  # how long the terminal waits for the browser before giving up
 _accepted: set[str] = set()  # licenses confirmed in this process
 
@@ -122,7 +124,10 @@ def _callback_server(state: str, done_url: str) -> tuple[http.server.ThreadingHT
 
 
 def obtain_token(license_id: str, model: str, intro: str) -> str | None:
-    """A token from the browser or the terminal; None where neither is possible (CI, scripts, no browser allowed)."""
+    """A token from the browser or the terminal; None where neither is possible (CI, scripts, no browser allowed) or
+    YHATMODELS_NONINTERACTIVE=1 asks never to wait for a person (docs builds, executed notebooks, test suites)."""
+    if os.environ.get(NONINTERACTIVE_ENV, "").strip().lower() in ("1", "true", "yes", "on"):
+        return None
     tty, notebook = sys.stdin.isatty(), _in_notebook()
     if not (tty or notebook):
         return None
@@ -155,20 +160,21 @@ def obtain_token(license_id: str, model: str, intro: str) -> str | None:
         server.server_close()
 
 
-def ensure_license(model: str, license_id: str) -> None:
-    """Make sure the person running this has accepted `license_id` (the license of `model`), asking them once if not."""
+def ensure_license(model: str, license_id: str, token: str | None = None) -> None:
+    """Make sure the person running this has accepted `license_id` (the license of `model`), asking them once if not.
+    `token`: a license token to check instead of YHAT_MODELS_TOKEN or the saved one."""
     if license_id in _accepted:
         return
     page = license_page(license_id, model)
-    token, source = stored_token()
+    token, source = (token, "argument") if token else stored_token()
     status = check(token, license_id) if token else "invalid"
     if status == "accepted":
         _accepted.add(license_id)
         return
     if status == "unreachable":
         raise LicenseNotAcceptedError(
-            f"Could not reach {api_url()} to check the license of {model} before its first download. Check the "
-            "connection and try again; once downloaded, the model works offline."
+            f"Could not reach {api_url()} to check that you accept the license of {model} before its first download. "
+            "Check the connection and try again; once downloaded, the model works offline."
         )
     if status == "invalid" and token and source == "file":
         token_file().unlink(missing_ok=True)  # replaced on the website, or from another deployment

@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.1.2
+
+For forecasting libraries that wrap ChakraTS (sktime, Darts, skforecast, AutoGluon, TabTune), and fixes found on the way.
+
+- `ChakraTS.from_config()`: an untrained model with random weights for tests: no download, no license step; `save()` writes
+  a folder `from_pretrained()` loads.
+- `from_pretrained(accept_license=True)`: the user's acceptance of the license through a library's own setting, with no
+  account step; `YHATMODELS_ACCEPT_LICENSE=1` now does the same for every model, YHat Labs' included.
+  `license_token=` passes a license token (`token=` stays the Hugging Face token); `local_files_only=True` (or offline
+  mode) loads from the cache only and says what is missing.
+- `YHATMODELS_NONINTERACTIVE=1`: never opens a browser or waits for input (docs builds, executed notebooks, test suites).
+- `model.quantiles(target, h, past, future)`: one differentiable pass on tensors, for training loops; `model.quantile_levels`.
+- `forecast(max_context=8192)`: a shorter window, several times faster on CPU for long histories with the "pro" preset (#5).
+- Fixed: leading missing values (padding series to one length) changed "pro" and `cross_series` forecasts; they no longer
+  change anything. Covariates observed before the target still count as history.
+- Fixed: on Macs with an older torch, forecasts failed on the Apple GPU; the CPU is used there now.
+- Fixed: downloads failed with brotli older than 1.2 (now a dependency, #4).
+- Fixed: `license_url("ChakraTS-OS-10M")` built a broken link.
+- The network is in eval mode after loading and on the model's device from the start; a pickled model stores its weights on
+  CPU and unpickles on a machine without the GPU it ran on; a network converted to float64 forecasts.
+- `tune(seed=...)` and `from_config(seed=...)` leave the caller's random state as it was.
+- CI: Python 3.10 to 3.14, macOS, Windows, and the lowest dependency versions.
+
 ## 0.1.1
 
 - README: every link and picture is a full URL, so the PyPI page works like the GitHub one (a test checks it). The quick

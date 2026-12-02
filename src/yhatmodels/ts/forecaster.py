@@ -13,7 +13,9 @@ ChakraTS is a one-line change.
 
 from __future__ import annotations
 
+import numbers
 from collections.abc import Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -22,9 +24,9 @@ import numpy as np
 import torch
 
 from yhatmodels.loading import load
-from yhatmodels.ts.architectures.chakrats_v1 import ChakraTSNet
+from yhatmodels.ts.architectures.chakrats_v1 import ChakraTSNet, Config
 from yhatmodels.ts.covariates import rows as covariate_rows
-from yhatmodels.ts.predictor import Predictor, Series
+from yhatmodels.ts.predictor import Predictor, Series, trim_leading_missing
 
 DEFAULT_QUANTILES = (0.1, 0.5, 0.9)  # names and defaults follow the YHat Labs SDK (yhatlabs.Client.forecast)
 CROSS_SERIES = 16  # cross_series=True: series read together in groups of this many, as in training
@@ -46,7 +48,34 @@ BUDGET_STEPS = 8192  # the row budgets hold for histories up to this long; a lon
 
 def _mps_available() -> bool:
     mps = getattr(torch.backends, "mps", None)
-    return mps is not None and mps.is_available()
+    return mps is not None and mps.is_available() and _mps_runs_the_model()
+
+
+_MPS_OK: list[bool] = []
+
+
+def _mps_runs_the_model() -> bool:
+    """Older torch builds run on Apple GPUs without an operation the model needs (scatter_reduce): those use the CPU."""
+    if not _MPS_OK:
+        try:
+            x = torch.zeros(2, device="mps")
+            x.scatter_reduce(0, torch.tensor([0, 0], device="mps"), torch.ones(2, device="mps"), reduce="amin", include_self=False)
+            _MPS_OK.append(True)
+        except (NotImplementedError, RuntimeError):
+            _MPS_OK.append(False)
+    return _MPS_OK[0]
+
+
+@contextmanager
+def _caller_random_state():
+    mps = getattr(torch, "mps", None)
+    saved = mps.get_rng_state() if _mps_available() and hasattr(mps, "get_rng_state") else None
+    with torch.random.fork_rng(devices=list(range(torch.cuda.device_count()))):
+        try:
+            yield
+        finally:
+            if saved is not None:
+                mps.set_rng_state(saved)
 
 
 def _default_device() -> str:
@@ -59,16 +88,29 @@ def _check_device(device: str) -> str:
         kind = torch.device(device).type
     except (RuntimeError, ValueError):
         raise ValueError(f"device={device!r} is not a device; use 'cuda' (NVIDIA GPU), 'mps' (Apple GPU) or 'cpu'") from None
+    index = torch.device(device).index if kind == "cuda" else None
+    if kind == "cuda" and torch.cuda.is_available() and index is not None and index >= torch.cuda.device_count():
+        raise ValueError(f"device={device!r} but this machine has {torch.cuda.device_count()} NVIDIA GPU(s); use device='cuda'")
     if kind == "cuda" and not torch.cuda.is_available():
         raise ValueError(f"device={device!r} but PyTorch finds no NVIDIA GPU here; use device='{_default_device()}', or leave device out")
     if kind == "mps" and not _mps_available():
-        raise ValueError(f"device={device!r} but PyTorch finds no Apple GPU here; use device='{_default_device()}', or leave device out")
+        why = (
+            "this PyTorch can't run the model on the Apple GPU (upgrade torch)"
+            if getattr(torch.backends, "mps", None) and torch.backends.mps.is_available()
+            else "PyTorch finds no Apple GPU here"
+        )
+        raise ValueError(f"device={device!r} but {why}; use device='{_default_device()}', or leave device out")
     return device
+
+
+TINY_CONFIG = {"patch": 8, "d": 32, "heads": 2, "ff": 64, "schedule": ["t", "tv", "t", "tv"], "unet": True, "time_channel": True,
+               "xpos": True, "xpos_span": 256, "patches": [2, 4], "out_bound": 10.0}  # fmt: skip  # ChakraTS.from_config's default
 
 
 class ChakraTS:
     def __init__(self, net: ChakraTSNet, config: dict, device: str | None = None) -> None:
-        self.net, self.config, self.device = net, config, _check_device(device) if device else _default_device()
+        self.config, self.device = config, _check_device(device) if device else _default_device()
+        self.net = net.to(self.device)
         inference = config.get("inference", {})
         self.max_context = int(inference.get("max_context", 8192))
         self.presets = {**DEFAULT_PRESETS, **inference.get("presets", {})}  # a model's config.json may add some
@@ -77,16 +119,132 @@ class ChakraTS:
         self.report: dict | None = None  # set by tune(): how the tune did on your holdout
 
     @classmethod
-    def from_pretrained(cls, model: str | Path = "ChakraTS-OS-10M", device: str | None = None, revision: str | None = None,
-                        token: str | None = None) -> ChakraTS:  # fmt: skip
+    def from_pretrained(
+        cls,
+        model: str | Path = "ChakraTS-OS-10M",
+        device: str | None = None,
+        revision: str | None = None,
+        token: str | None = None,
+        *,
+        accept_license: bool = False,
+        license_token: str | None = None,
+        local_files_only: bool = False,
+    ) -> ChakraTS:
         """A released model's short name (see yhatmodels.list_models()), a Hugging Face repo id, or a local folder
         (config.json + weights). Weights under a non-open license need it accepted before the first download: once per
         person with a yhatlabs.com account for YHat Labs' models (the browser opens; YHAT_MODELS_TOKEN in CI), else
-        with yhatmodels.accept_license."""
-        loaded = load(model, "forecasting", revision, token)
+        with yhatmodels.accept_license.
+
+        token: a Hugging Face token (private repositories). accept_license: True when the user has read and accepts the
+        model's license through other means, e.g. a library's own license-acceptance setting; no account step then.
+        license_token: a yhatlabs.com license token instead of YHAT_MODELS_TOKEN. local_files_only: load from the Hugging
+        Face cache only, never download (an error names what is missing)."""
+        loaded = load(model, "forecasting", revision, token, accept_license=accept_license, license_token=license_token,
+                      local_files_only=local_files_only)  # fmt: skip
         out = cls(loaded.net, loaded.config, device)  # type: ignore[arg-type]
         out.folder = loaded.folder
         return out
+
+    @classmethod
+    def from_config(cls, model: dict | None = None, *, seed: int = 0, device: str | None = None) -> ChakraTS:
+        """An untrained ChakraTS with random weights: no download and no license (the code is Apache-2.0), for the tests of
+        libraries that wrap yhatmodels. `model`: network settings (default TINY_CONFIG, a few hundred thousand
+        parameters). The global random state is left as it was. save() writes it as a folder from_pretrained() loads."""
+        settings = dict(TINY_CONFIG if model is None else model)
+        with torch.random.fork_rng(devices=[]):  # built on CPU: only the CPU generator is used, and it is restored
+            torch.random.default_generator.manual_seed(seed)
+            net = ChakraTSNet(Config.from_dict(settings))
+            with torch.no_grad():  # some layers start at zero; a little noise makes the outputs differ between inputs
+                for p in net.parameters():
+                    p.add_(0.02 * torch.randn_like(p))
+        config = {"architecture": "chakrats_v1", "model_name": "ChakraTS-random", "license": "apache-2.0", "model": settings,
+                  "inference": {"max_context": 512, "default_preset": "pro"}}  # fmt: skip
+        return cls(net.eval(), config, device)
+
+    @property
+    def quantile_levels(self) -> list[float]:
+        """The levels the model forecasts natively, in increasing order (others are interpolated from them)."""
+        return [float(q) for q in self.net.cfg.levels]
+
+    def __getstate__(self) -> dict:
+        """Pickles with the weights on CPU, so a model used on a GPU unpickles on any machine."""
+        state = self.__dict__.copy()
+        if any(p.device.type != "cpu" for p in self.net.parameters()):
+            import copy
+
+            state["net"] = copy.deepcopy(self.net).to("cpu")
+        return state
+
+    def __setstate__(self, state: dict) -> None:
+        self.__dict__.update(state)
+        try:
+            _check_device(self.device)
+        except ValueError:  # pickled on a GPU this machine doesn't have
+            self.device = _default_device()
+        self.net = self.net.to(self.device)
+
+    def __deepcopy__(self, memo: dict) -> ChakraTS:
+        """A copy on the same device (pickling moves the weights to CPU; copying doesn't need to)."""
+        import copy
+
+        out = ChakraTS.__new__(ChakraTS)
+        memo[id(self)] = out
+        for key, value in self.__dict__.items():
+            setattr(out, key, copy.deepcopy(value, memo))
+        return out
+
+    def quantiles(self, target, h: int, past=None, future=None, *, patch: int | None = None):
+        """A differentiable forecast for training loops (e.g. a library fine-tuning the model): tensors in, quantiles in
+        data units out, gradients flowing to the network. target (B, C, L), past (B, P, L), future (B, F, L + h), NaN
+        marking missing values -> (B, C, h, Q) at quantile_levels. One pass of the network at patch size `patch` (default:
+        its own) on the device and dtype of its weights, without the presets' post-processing (flip, clip, snap, other
+        patch sizes) that forecast() adds, and in one pass: forecast() rolls horizons longer than a preset's step forward,
+        this doesn't. For forecasts, use forecast()."""
+        import math
+
+        import torch.nn.functional as F
+
+        from yhatmodels.ts.architectures.chakrats_v1 import FUTURE, PAST, TARGET
+        from yhatmodels.ts.scaling import unsquash
+
+        weight = next(self.net.parameters())
+        if patch is not None and patch not in self.net.sizes:
+            raise ValueError(f"patch must be one of {sorted(self.net.sizes)}, got {patch!r}")
+        if h < 1:
+            raise ValueError(f"h must be at least 1, got {h!r}")
+        p = patch or self.net.cfg.patch
+        hp = math.ceil(h / p)
+        context = target.shape[-1]
+        keep = max(p, (min(self.max_context, self.max_context * p // self.net.cfg.patch) // p - hp) * p)
+        if context > keep:  # context + horizon stay inside the trained window
+            target = target[..., -keep:]
+            past = None if past is None else past[..., -keep:]
+            future = None if future is None else future[..., -(keep + h) :]
+            context = keep
+        n_ctx = math.ceil(context / p)
+        left, right = n_ctx * p - context, hp * p
+        target = target.float() if not target.is_floating_point() else target
+        past = past.float() if past is not None and not past.is_floating_point() else past
+        future = future.float() if future is not None and not future.is_floating_point() else future
+        parts, roles = [F.pad(target, (left, right), value=float("nan"))], [TARGET] * target.shape[1]
+        if past is not None:
+            parts.append(F.pad(past, (left, right), value=float("nan")))
+            roles += [PAST] * past.shape[1]
+        if future is not None:
+            parts.append(F.pad(future, (left, right - h), value=float("nan")))
+            roles += [FUTURE] * future.shape[1]
+        wide = weight.dtype == torch.float64
+        v = torch.cat([x.to(weight.device, torch.float64 if wide else torch.float32) for x in parts], 1)
+        b, k, width = v.shape
+        group = torch.arange(b, device=weight.device).repeat_interleave(k)
+        role = torch.tensor(roles, device=weight.device).repeat(b)
+        low = weight.dtype in (torch.bfloat16, torch.float16)
+        with torch.autocast(weight.device.type, dtype=weight.dtype, enabled=low):
+            pred, loc, sc, _ = self.net(v.reshape(b * k, width), group, role, patch=patch)
+        cut = n_ctx - 1  # the last context token forecasts the horizon, in its own frame
+        q = pred[:, cut : cut + hp].reshape(b * k, hp * p, -1)[:, :h]
+        raw = loc[:, cut][:, None, None] + sc[:, cut][:, None, None] * unsquash(q)
+        return raw.view(b, k, h, -1)[:, : target.shape[1]]
 
     @property
     def info(self) -> dict:
@@ -126,6 +284,7 @@ class ChakraTS:
         level: Sequence[float] | None = None,
         preset: str | None = None,
         cross_series: bool | int = False,
+        max_context: int | None = None,
         past=None,
         known=None,
         future=None,
@@ -149,6 +308,9 @@ class ChakraTS:
         preset: "fast" reads a series at the model's own patch size; "pro" also at every other patch size it was trained
             on and averages the forecasts (slower; helps most with covariates and short horizons). A model's config.json
             sets its default (ChakraTS-OS-10M: "pro") and may add presets.
+        max_context: read at most this many of the last steps of each history (default and upper bound: the model's
+            window, 32,768 for ChakraTS-OS-10M). 8192 makes "pro" several times faster on CPU for long histories: the finer patch sizes, the
+            slow part, then read only histories up to a quarter (patch 4), half (patch 8) of it.
         cross_series: True (or a group size) forecasts single-target series without covariates 16 (or that many) at a
             time, so the model's cross-series layers read related series together.
         past / known: covariates known up to the forecast origin / known over the next h steps as well.
@@ -176,19 +338,22 @@ class ChakraTS:
             raise TypeError(f"forecast() got unexpected arguments {sorted(unsupported)}")
         h, levels = _check_horizon(h), _levels(quantiles, level, self.net.cfg.levels)
         group = _group_size(cross_series)
+        if max_context is not None and (isinstance(max_context, bool) or not isinstance(max_context, numbers.Integral) or max_context < 1):
+            raise ValueError(f"max_context must be a positive number of steps, got {max_context!r}")
+        window = {} if max_context is None else {"max_context": min(int(max_context), self.max_context)}
         if _dated_series(data):  # one dated series: keep its dates, as the SDK does
             import pandas as pd
 
             data = pd.DataFrame({"ds": data.index, "y": np.asarray(data, dtype=np.float32)})
             id_col, time_col, target_col = None, "ds", "y"
         if hasattr(data, "columns"):
-            return self._forecast_frame(data, h, levels, preset, group, past, known, future, id_col, time_col, target_col, freq)
+            return self._forecast_frame(data, h, levels, preset, group, past, known, future, id_col, time_col, target_col, freq, window)
         if future is not None or any(x is not None for x in (id_col, time_col, target_col, freq)):
             raise TypeError(
                 "future, id_col, time_col, target_col and freq are for dated data (a DataFrame, or a pandas Series with a"
                 " DatetimeIndex); arrays take known covariates with their future values in known="
             )
-        return self._forecast_arrays(data, h, levels, preset, group, past, known)
+        return self._forecast_arrays(data, h, levels, preset, group, past, known, window)
 
     def evaluate(
         self,
@@ -266,9 +431,10 @@ class ChakraTS:
         pick_steps: retrain on the whole history for the step count that scored best (else for all `steps`)."""
         from yhatmodels.ts import tune as tn
 
-        return tn.run(self, data, h, steps=steps, preset=preset, group=_group_size(cross_series), past=past, known=known,
-                      id_col=id_col, time_col=time_col, target_col=target_col, freq=freq, season=season, seed=seed,
-                      min_gain=min_gain, pick_steps=pick_steps, verbose=verbose)  # fmt: skip
+        with _caller_random_state():  # seed= leaves the caller's random state on every device
+            return tn.run(self, data, h, steps=steps, preset=preset, group=_group_size(cross_series), past=past, known=known,
+                          id_col=id_col, time_col=time_col, target_col=target_col, freq=freq, season=season, seed=seed,
+                          min_gain=min_gain, pick_steps=pick_steps, verbose=verbose)  # fmt: skip
 
     def save(self, folder: str | Path) -> Path:
         """Write the model as a released-model folder (config.json with the weights' sha256, model.safetensors, and the
@@ -297,7 +463,7 @@ class ChakraTS:
                 (out / "NOTICE").write_text(text + note)
         return out
 
-    def _forecast_arrays(self, data, h: int, levels: tuple, preset: str | None, group: int, past, known):
+    def _forecast_arrays(self, data, h: int, levels: tuple, preset: str | None, group: int, past, known, window: dict | None = None):
         targets, shape = _as_targets(data)
         n = len(targets)
         if shape == "single":  # one series: its covariates may come as a dict (or array) instead of a one-entry list
@@ -323,7 +489,7 @@ class ChakraTS:
                 f"{len(blank)} series with no observed values (all NaN), e.g. {blank[0]}: their forecasts carry no information",
                 stacklevel=3,
             )
-        out = self._forecast_series(series, h, levels, self.predictor(preset), group)
+        out = self._forecast_series(series, h, levels, self.predictor(preset, **(window or {})), group)
         if shape == "single":
             return out[0][0]
         if shape == "rows":
@@ -333,6 +499,7 @@ class ChakraTS:
         return [q[0] if _ndim(x) == 1 else q for x, q in zip(data, out, strict=True)]  # each as it came: (h, Q) or (V, h, Q)
 
     def _forecast_series(self, series: list[Series], horizon: int, levels: tuple, pred: Predictor, group_size: int) -> list[np.ndarray]:
+        series = [trim_leading_missing(s) for s in series]  # padding is not history: not for grouping or pass sizes either
         order = sorted(range(len(series)), key=lambda i: series[i].target.shape[-1])  # a pass pads to its own longest
         solo = [
             i for i in order if group_size > 1 and series[i].target.shape[0] == 1 and series[i].past is None and series[i].future is None
@@ -351,7 +518,7 @@ class ChakraTS:
                 out[i] = q
         return out  # type: ignore[return-value]
 
-    def _forecast_frame(self, df, h, levels, preset, group, past, known, future, id_col, time_col, target_col, freq):
+    def _forecast_frame(self, df, h, levels, preset, group, past, known, future, id_col, time_col, target_col, freq, window=None):
         import pandas as pd
 
         fr = parse_frame(df, past, known, future, id_col, time_col, target_col, freq)
@@ -386,7 +553,7 @@ class ChakraTS:
                 kcov.append({c: np.concatenate([hist[c].to_numpy(), rows[c].to_numpy()]) for c in known})
             else:
                 kcov.append(None)
-        qs = self._forecast_arrays(ctx, h, levels, preset, group, pcov if past else None, kcov if known else None)
+        qs = self._forecast_arrays(ctx, h, levels, preset, group, pcov if past else None, kcov if known else None, window)
         frames = []
         for item, ts, q in zip(ids, stamps, qs, strict=True):
             for j, name in enumerate(targets):

@@ -5,8 +5,9 @@ The `yhatmodels` code is Apache-2.0. Model weights are released under their own 
 `config.json` and model card). Weights under an open license (Apache-2.0, MIT, BSD) download as they are. YHat Labs'
 models under another license (ChakraTS-OS-10M) are accepted once per person with a yhatlabs.com account before the first
 download (yhatmodels.account: the browser opens, or a token in YHAT_MODELS_TOKEN). Other repositories' non-open licenses
-are accepted once per model on this machine: `yhatmodels.accept_license("<repo>")`, or YHATMODELS_ACCEPT_LICENSE=1 (e.g.
-in CI) after reading the license, stored under ~/.cache/yhatmodels/licenses. Weights loaded from a local folder or
+are accepted once per model on this machine: `yhatmodels.accept_license("<repo>")`, stored under
+~/.cache/yhatmodels/licenses. `accept_license=True` on from_pretrained, or YHATMODELS_ACCEPT_LICENSE=1, is the user's
+own acceptance of any model's license (a library's license-acceptance setting, CI): no account step then. Weights loaded from a local folder or
 already downloaded are not checked: whoever put them there has already obtained them under their license.
 """
 
@@ -39,7 +40,13 @@ def _key(model_id: str) -> str:
 
 
 def license_url(model_id: str) -> str:
-    return f"https://huggingface.co/{model_id}/blob/main/LICENSE.md"
+    """The license of a released model (short name or repository id), without a network call."""
+    entry = lookup(model_id)
+    return f"https://huggingface.co/{entry['repo'] if entry else model_id}/blob/main/LICENSE.md"
+
+
+def _env_accepts() -> bool:
+    return os.environ.get(ENV, "").strip().lower() in ("1", "true", "yes", "on")
 
 
 def accept_license(model_id: str) -> Path | None:
@@ -61,16 +68,20 @@ def accept_license(model_id: str) -> Path | None:
 
 
 def is_accepted(model_id: str) -> bool:
-    return os.environ.get(ENV, "").lower() in ("1", "true", "yes") or (_store() / f"{_key(model_id)}.json").exists()
+    return _env_accepts() or (_store() / f"{_key(model_id)}.json").exists()
 
 
-def ensure_accepted(model_id: str, license_id: str | None = None) -> None:
-    if not needs_acceptance(license_id):
+def ensure_accepted(model_id: str, license_id: str | None = None, *, accept: bool = False, token: str | None = None) -> None:
+    """Before a download: nothing for an open license; `accept=True` or YHATMODELS_ACCEPT_LICENSE=1 is the user's own
+    acceptance of the license (a library's license-acceptance setting, CI); otherwise YHat Labs' models are accepted
+    with a yhatlabs.com account (`token`: a license token instead of YHAT_MODELS_TOKEN) and other repositories once on
+    this machine."""
+    if not needs_acceptance(license_id) or accept or _env_accepts():
         return
     if entry := lookup(model_id):
         from yhatmodels.account import ensure_license
 
-        ensure_license(entry["name"], entry["license"])
+        ensure_license(entry["name"], entry["license"], token=token)
         return
     if not is_accepted(model_id):
         raise LicenseNotAcceptedError(
