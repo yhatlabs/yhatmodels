@@ -134,8 +134,7 @@ q = model.quantiles(target, h, past=past, future=future)  # (B, C, L), (B, P, L)
 ```
 
 - `YHATMODELS_NONINTERACTIVE=1` never opens a browser or waits for a person (docs builds, executed notebooks, test
-  suites): without an accepted license it fails at once with the steps. `YHATMODELS_ACCEPT_LICENSE=1` accepts it, like
-  `accept_license=True`.
+  suites): without an accepted license it fails at once with the steps.
 - `license_token=` passes a yhatlabs.com license token in place of `YHAT_MODELS_TOKEN`; `token=` stays the Hugging Face
   token.
 - A model pickles with its weights on CPU, so it unpickles on a machine without the GPU it ran on.

@@ -13,9 +13,8 @@ For forecasting libraries that wrap ChakraTS (sktime, Darts, skforecast, AutoGlu
 - `ChakraTS.from_config()`: an untrained model with random weights for tests: no download, no license step; `save()` writes
   a folder `from_pretrained()` loads.
 - `from_pretrained(accept_license=True)`: the user's acceptance of the license through a library's own setting, with no
-  account step; `YHATMODELS_ACCEPT_LICENSE=1` now does the same for every model, YHat Labs' included.
-  `license_token=` passes a license token (`token=` stays the Hugging Face token); `local_files_only=True` (or offline
-  mode) loads from the cache only and says what is missing.
+  account step. `license_token=` passes a license token (`token=` stays the Hugging Face token);
+  `local_files_only=True` (or offline mode) loads from the cache only and says what is missing.
 - `YHATMODELS_NONINTERACTIVE=1`: never opens a browser or waits for input (docs builds, executed notebooks, test suites).
 - `model.quantiles(target, h, past, future)`: one differentiable pass on tensors, for training loops; `model.quantile_levels`.
 - `forecast(max_context=8192)`: a shorter window, several times faster on CPU for long histories with the "pro" preset (#5).
