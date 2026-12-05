@@ -44,6 +44,7 @@ yhatmodels = "yhatmodels.cli:main"
 
 [project.urls]
 Homepage = "https://yhatlabs.com"
+Documentation = "https://yhatlabs.com/models/docs/open-models"
 Repository = "https://github.com/yhatlabs/yhatmodels"
 
 [tool.hatch.version]
