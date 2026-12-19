@@ -69,10 +69,13 @@ class Predictor:
         """-> per series, (n_target, horizon, len(levels)) raw-scale quantiles."""
         series = [trim_leading_missing(s) for s in series]
         native = np.array(self.cfg.levels)
-        out = self._native(series, horizon)
         hists = [np.atleast_2d(s.target) for s in series]
+        if self.flip:  # the series and their mirrors in the same passes: each is its own group, so neither reads the other
+            both = self._native(series + [Series(-np.atleast_2d(s.target), s.past, s.future) for s in series], horizon)
+            out, mirrored = both[: len(series)], both[len(series) :]
+        else:
+            out = self._native(series, horizon)
         if self.flip:
-            mirrored = self._native([Series(-np.atleast_2d(s.target), s.past, s.future) for s in series], horizon)
             for i, (q, m, h) in enumerate(zip(out, mirrored, hists, strict=True)):
                 use = np.ones(h.shape[0], bool) if self.flip == "all" else _row_min(h) != 0
                 avg = 0.5 * (q - m[..., ::-1])  # level k of x <-> level 1 - k of -x (symmetric grid)
@@ -152,8 +155,8 @@ class Predictor:
         v = torch.tensor(np.stack(rows), device=self.device, dtype=dtype)
         g = torch.tensor(group, device=self.device)
         r = torch.tensor(role, device=self.device)
-        cuda = str(self.device).startswith("cuda")
-        with torch.autocast("cuda", dtype=torch.bfloat16, enabled=cuda and not self.fp32 and dtype == torch.float32):
+        bf16 = _bf16_native(self.device) and not self.fp32 and dtype == torch.float32
+        with torch.autocast("cuda", dtype=torch.bfloat16, enabled=bf16):
             pred, loc, sc, _ = self.model(v, g, r, patch=self.patch)
         cut = n_ctx - 1  # the last context token forecasts the horizon, in its own frame
         q = pred[:, cut : cut + hp].reshape(len(rows), hp * p, -1)[:, :h]
@@ -163,6 +166,14 @@ class Predictor:
         raw = (lo + s_ * unsquash(q)).float().cpu().numpy()
         own = np.array(owner)
         return [raw[own == gi] for gi in range(len(series))]
+
+
+def _bf16_native(device) -> bool:
+    """bf16 autocast only on NVIDIA GPUs that compute in bf16 (Ampere, compute capability 8, and later). Older ones (T4,
+    V100) emulate it many times slower than fp32, so they run fp32: as accurate, and faster there."""
+    if not str(device).startswith("cuda"):
+        return False
+    return torch.cuda.get_device_capability(torch.device(device))[0] >= 8
 
 
 def trim_leading_missing(s: Series) -> Series:

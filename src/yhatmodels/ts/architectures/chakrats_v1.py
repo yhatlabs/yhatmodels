@@ -116,13 +116,14 @@ class Attention(nn.Module):
         self.gate = nn.Linear(d, d, bias=False)
         self.qn, self.kn = RMSNorm(self.dh), RMSNorm(self.dh)
 
-    def forward(self, x: torch.Tensor, mask: torch.Tensor, pos: tuple | None) -> torch.Tensor:
+    def forward(self, x: torch.Tensor, mask: torch.Tensor | None, pos: tuple | None) -> torch.Tensor:
+        """mask None = plain causal attention: the kernel then skips the masked half instead of reading a mask."""
         b, length, d = x.shape
         q, k, v = self.qkv(x).view(b, length, 3, self.h, self.dh).permute(2, 0, 3, 1, 4)
         q, k = self.qn(q), self.kn(k)
         if self.use_rope:
             q, k = rope_apply(q, *pos[0]), rope_apply(k, *pos[1])
-        o = F.scaled_dot_product_attention(q, k, v, attn_mask=mask)
+        o = F.scaled_dot_product_attention(q, k, v, attn_mask=mask, is_causal=mask is None)
         return self._gated(o.transpose(1, 2).reshape(b, length, d), x)
 
     def self_only(self, x: torch.Tensor) -> torch.Tensor:
@@ -278,15 +279,26 @@ class ChakraTSNet(nn.Module):
         z, loc, sc, ok = self.scale(values, observed, role_p, p)
         x = self.tokens(z, observed, role_p, p)
         pos, valid = self.positions(observed, group, p)
-        r = x.shape[0]
-        tm = self.time_mask(valid, role_p)[:, None]
+        r, n = x.shape[0], x.shape[1]
+        # valid is a suffix of each row (from its first observed patch on). Without known-future rows and with every row
+        # starting at the same patch s, the time mask is exactly causal on tokens s..n-1 and tokens before s are read by
+        # nobody at inference: run the blocks on that slice with the causal kernel and give the unread prefix zeros. With
+        # gradients on (fine-tuning) the token before s still feeds the loss, so a prefix keeps the masked path.
+        start = torch.where(valid.any(-1), valid.float().argmax(-1), n)
+        s = int(start[0])
+        causal = s < n and not bool((role == FUTURE).any()) and bool((start == s).all()) and (s == 0 or not torch.is_grad_enabled())
+        if causal:
+            x, pos, valid = x[:, s:], pos[:, s:], valid[:, s:]
+        tm = None if causal else self.time_mask(valid, role_p)[:, None]
         if bool((torch.bincount(group)[group] == 1).all()):
             vm = "solo"
         else:
             eye = torch.eye(r, dtype=torch.bool, device=x.device)
             vm = ((self.firewall(group, role)[None] & valid.T[:, None, :]) | eye)[:, None].contiguous()
-        x = self._blocks(x, tm, pos, vm)
-        return self._head(x, p), loc, sc, ok
+        out = self._head(self._blocks(x, tm, pos, vm), p)
+        if causal and s > 0:
+            out = torch.cat([out.new_zeros(r, s, *out.shape[2:]), out], 1)
+        return out, loc, sc, ok
 
     def _blocks(self, x, tm, pos, vm):
         pos = rope_tables(pos, self.cfg.d // self.cfg.heads, self.cfg.xpos, self.cfg.xpos_span)
