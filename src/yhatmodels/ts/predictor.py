@@ -157,7 +157,7 @@ class Predictor:
         r = torch.tensor(role, device=self.device)
         bf16 = _bf16_native(self.device) and not self.fp32 and dtype == torch.float32
         with torch.autocast("cuda", dtype=torch.bfloat16, enabled=bf16):
-            pred, loc, sc, _ = self.model(v, g, r, patch=self.patch)
+            pred, loc, sc, _ = self.model(v, g, r, patch=self.patch, keep=hp + 1)  # tokens cut .. the end
         cut = n_ctx - 1  # the last context token forecasts the horizon, in its own frame
         q = pred[:, cut : cut + hp].reshape(len(rows), hp * p, -1)[:, :h]
         if self.qcap is not None:

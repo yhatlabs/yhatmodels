@@ -19,6 +19,10 @@ CASES = {  # name: (series, history length, horizon)
     "1x3000": (1, 3000, 24),  # a short history: every patch size reads it
     "16x8760": (16, 8760, 24),
     "16x30000": (16, 30000, 24),  # ~3.4 years hourly: the full 32,768 window at patch 16
+    "1x4096": (1, 4096, 24),  # the longest history patch 2 reads: 2,048 tokens there
+    "16x4096": (16, 4096, 24),
+    "64x4096": (64, 4096, 24),
+    "256x4096": (256, 4096, 24),
 }
 
 
