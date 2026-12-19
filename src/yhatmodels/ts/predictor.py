@@ -44,12 +44,14 @@ class Predictor:
         qcap: float | None = None,
         step_patches: int = 32,
         fp32: bool = False,
+        fine_tokens: int | None = None,
     ) -> None:
         self.model, self.device, self.max_context = model.eval().to(device), device, max_context
         self.flip, self.clip, self.snap = flip, clip, snap
         self.multi_scale, self.qcap, self.step_patches = multi_scale, qcap, step_patches
         self.multi_scale_max_h = multi_scale_max_h
         self.fp32 = fp32  # CUDA only: fp32 maths instead of the bf16 autocast the model was trained in
+        self.fine_tokens = fine_tokens  # experimental, off by default: finer patch sizes read at most this many tokens
         self.patch: int | None = None  # the size being decoded (None = the model's own)
 
     @property
@@ -131,7 +133,10 @@ class Predictor:
     def _one_pass(self, series: list[Series], h: int) -> list[np.ndarray]:
         p = self.p
         hp = -(-h // p)
-        budget = max(p, (self._max_ctx(p) // p - hp) * p)  # context + horizon stay inside the trained window
+        window = self._max_ctx(p)
+        if self.fine_tokens is not None and p < self.cfg.patch:
+            window = min(window, self.fine_tokens * p)
+        budget = max(p, (window // p - hp) * p)  # context + horizon stay inside the trained window
         ctx_len = min(budget, max(s.target.shape[-1] for s in series))
         n_ctx = -(-ctx_len // p)
         width = (n_ctx + hp) * p
