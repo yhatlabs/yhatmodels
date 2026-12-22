@@ -34,10 +34,13 @@ ID_NAMES = ("unique_id", "id", "item_id", "series_id")  # DataFrame columns foun
 TIME_NAMES = ("ds", "timestamp", "time", "date", "datetime")
 TARGET_NAMES = ("y", "target", "value")
 # fast: the model's own patch size; pro: every patch size it reads, averaged, for horizons up to 400 steps (longer ones are
-# forecast better at its own size). Both decode 48 patches per pass (one pass covers 768 steps at patch 16).
+# forecast better at its own size). Both decode 48 patches per pass (one pass covers 768 steps at patch 16). pro_lite: pro
+# with the finer patch sizes reading at most 1,024 tokens of history (20-60 % faster on mid-length histories; skill and WIS
+# level with pro on our out-of-benchmark and energy checks).
 DEFAULT_PRESETS = {
     "fast": {"multi_scale": False, "step_patches": 48},
     "pro": {"multi_scale": True, "multi_scale_max_h": 400, "step_patches": 48},
+    "pro_lite": {"multi_scale": True, "multi_scale_max_h": 400, "step_patches": 48, "fine_tokens": 1024},
 }
 # arguments of the SDK's forecast() that only the hosted ChakraTS has: refused by name
 HOSTED_ONLY = {"static", "calendar", "mean", "samples", "seed", "season", "on_error", "history", "mask_columns", "store", "tune", "model"}
@@ -312,8 +315,9 @@ class ChakraTS:
         quantiles: levels in (0, 1) (default 0.1, 0.5, 0.9), or "all" for every level the model produces.
         level: central intervals by width in percent, e.g. [80, 95], instead of quantiles (the median comes with them).
         preset: "fast" reads a series at the model's own patch size; "pro" also at every other patch size it was trained
-            on and averages the forecasts (slower; helps most with covariates and short horizons). A model's config.json
-            sets its default (ChakraTS-OS-10M: "pro") and may add presets.
+            on and averages the forecasts (slower; helps most with covariates and short horizons); "pro_lite" is "pro" with
+            the finer patch sizes reading only the recent history (faster on long histories, about as accurate). A model's
+            config.json sets its default (ChakraTS-OS-10M: "pro") and may add presets.
         max_context: read at most this many of the last steps of each history (default and upper bound: the model's
             window, 32,768 for ChakraTS-OS-10M). 8192 makes "pro" several times faster on CPU for long histories: the finer patch sizes, the
             slow part, then read only histories up to a quarter (patch 4), half (patch 8) of it.

@@ -165,7 +165,7 @@ def test_info_describes_the_model_for_a_model_list(tiny_model_dir, tmp_path):
     d = _copy(tiny_model_dir, tmp_path / "info", info={"covariates": ["past", "known", "categorical"], "multivariate": True})
     info = ChakraTS.from_pretrained(d, device="cpu").info
     assert info["task"] == "forecasting" and info["parameters"] > 0 and info["multivariate"] is True
-    assert info["patch_sizes"] == [2, 4, 8] and info["default_preset"] == "fast" and info["presets"] == ["fast", "pro"]
+    assert info["patch_sizes"] == [2, 4, 8] and info["default_preset"] == "fast" and info["presets"] == ["fast", "pro", "pro_lite"]
 
 
 def test_the_hubs_set_a_token_hint_is_hidden_during_downloads(caplog):
