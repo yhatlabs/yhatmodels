@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.1.4
+
+Faster forecasts with the same results, no license sign-in, and a new preset.
+
+- No license sign-in. Downloading the weights means agreeing to their license, as on Hugging Face: the first download
+  names the license once, with no account, browser or token. `accept_license=True`, `YHATMODELS_ACCEPT_LICENSE=1` or
+  `yhatmodels.accept_license("ChakraTS-OS-10M")` hide that notice. `license_token=` is still accepted and ignored;
+  `yhatmodels.account` is removed.
+- Faster, same forecasts: 1.2 to 1.5x on CPU, 1.5 to 2x on NVIDIA L4, up to 5x on T4. A faster attention kernel, a series
+  and its mirror image in one pass, and less work in the last layer.
+- NVIDIA GPUs without native bfloat16 (T4, V100) run in float32, so their forecasts now equal the CPU's.
+- `preset="pro_lite"`: "pro" with the finer patch sizes reading only the latest 1,024 tokens of history. As accurate as
+  "pro" on our checks and 25 to 60% faster on long histories. Opt-in; "pro" stays the default.
+- Fixed: in the DataFrame API, a missing known-covariate value in a future row raised an error; it is now missing data,
+  as in the array API. Only a future step with no row at all raises (#9).
+- The README and the PyPI page link the documentation.
+
 ## 0.1.3
 
 - Fixed: forecasts and `quantiles()` failed when torch's default dtype is float64, as when a training library (Darts,
