@@ -552,11 +552,13 @@ class ChakraTS:
                         f"known covariates need their values over the next {h} steps: give `future`, or keep those rows in the data"
                         f" after the last observed target ({name} has none)"
                     )
-                rows = rows.assign(**{time_col: pd.to_datetime(rows[time_col])}).set_index(time_col).reindex(ahead)
-                if (gaps := rows[known].isna().all(axis=1)).any():
+                rows = rows.assign(**{time_col: pd.to_datetime(rows[time_col])}).set_index(time_col)
+                # a step with no row is an error; a row with missing values is missing data, as in the array API (#9)
+                if len(absent := ahead.difference(rows.index)):
                     raise ValueError(
-                        f"{name}: no known-covariate values for {int(gaps.sum())} of the next {h} steps (first {gaps.index[gaps][0]})"
+                        f"{name}: no known-covariate row for {len(absent)} of the next {h} steps (first {absent[0]})"
                     )
+                rows = rows[~rows.index.duplicated(keep="last")].reindex(ahead)
                 kcov.append({c: np.concatenate([hist[c].to_numpy(), rows[c].to_numpy()]) for c in known})
             else:
                 kcov.append(None)
