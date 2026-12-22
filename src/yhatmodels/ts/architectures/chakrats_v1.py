@@ -74,6 +74,8 @@ class RMSNorm(nn.Module):
         self.w, self.eps = nn.Parameter(torch.ones(d)), eps
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
+        if x.dtype == torch.float32:  # one fused kernel; the same float32 maths as below
+            return F.rms_norm(x, (x.shape[-1],), self.w, self.eps)
         return self.w * x * torch.rsqrt(x.float().pow(2).mean(-1, keepdim=True) + self.eps).to(x)
 
 
@@ -116,19 +118,40 @@ class Attention(nn.Module):
         self.gate = nn.Linear(d, d, bias=False)
         self.qn, self.kn = RMSNorm(self.dh), RMSNorm(self.dh)
 
-    def forward(self, x: torch.Tensor, mask: torch.Tensor, pos: tuple | None) -> torch.Tensor:
+    def forward(self, x: torch.Tensor, mask: torch.Tensor | None, pos: tuple | None, keep: int | None = None) -> torch.Tensor:
+        """mask None = plain causal attention: the kernel then skips the masked half instead of reading a mask. keep: only
+        the last `keep` tokens query (every token is still a key), giving (B, keep, d)."""
         b, length, d = x.shape
+        if keep is not None and keep < length:
+            return self._last(x, mask, pos, keep)
         q, k, v = self.qkv(x).view(b, length, 3, self.h, self.dh).permute(2, 0, 3, 1, 4)
         q, k = self.qn(q), self.kn(k)
         if self.use_rope:
             q, k = rope_apply(q, *pos[0]), rope_apply(k, *pos[1])
-        o = F.scaled_dot_product_attention(q, k, v, attn_mask=mask)
+        o = F.scaled_dot_product_attention(q, k, v, attn_mask=mask, is_causal=mask is None)
         return self._gated(o.transpose(1, 2).reshape(b, length, d), x)
 
+    def _last(self, x: torch.Tensor, mask: torch.Tensor | None, pos: tuple | None, keep: int) -> torch.Tensor:
+        b, length, d = x.shape
+        w = self.qkv.weight
+        q = F.linear(x[:, -keep:], w[:d]).view(b, keep, self.h, self.dh).transpose(1, 2)
+        k, v = F.linear(x, w[d:]).view(b, length, 2, self.h, self.dh).permute(2, 0, 3, 1, 4)
+        q, k = self.qn(q), self.kn(k)
+        if self.use_rope:
+            (cq, sq), kpos = pos
+            q, k = rope_apply(q, cq[:, :, -keep:], sq[:, :, -keep:]), rope_apply(k, *kpos)
+        if mask is None:  # causal, aligned to the end: query i (of the last keep) reads keys up to length - keep + i
+            mask = torch.ones(keep, length, dtype=torch.bool, device=x.device).tril(length - keep)
+        else:
+            mask = mask[..., -keep:, :]
+        o = F.scaled_dot_product_attention(q, k, v, attn_mask=mask)
+        return self._gated(o.transpose(1, 2).reshape(b, keep, d), x[:, -keep:])
+
     def self_only(self, x: torch.Tensor) -> torch.Tensor:
-        """Exact result when every query's only allowed key is itself: attention returns its own value."""
-        _, _, v = self.qkv(x).chunk(3, -1)
-        return self._gated(v, x)
+        """Exact result when every query's only allowed key is itself: attention returns its own value (so only the
+        value third of the qkv projection is computed)."""
+        d = x.shape[-1]
+        return self._gated(F.linear(x, self.qkv.weight[2 * d :]), x)
 
     def _gated(self, o: torch.Tensor, x: torch.Tensor) -> torch.Tensor:
         g = torch.sigmoid(self.gate(x))
@@ -154,15 +177,21 @@ class Block(nn.Module):
         self.vn = RMSNorm(cfg.d) if variate else None
         self.fn, self.ff = RMSNorm(cfg.d), SwiGLU(cfg.d, cfg.ff)
 
-    def forward(self, x, time_mask, pos, var_mask):
-        t = self.tau
-        x = x + t * self.time(self.tn(x), time_mask, pos)
+    def forward(self, x, time_mask, pos, var_mask, keep: int | None = None):
+        """keep: compute only the last `keep` tokens' outputs (the earlier tokens still serve as keys): (R, keep, d)."""
+
+        def res(y):  # a residual branch, scaled only when res_scale is on (tau 1.0 would be a wasted multiply)
+            return y if self.tau == 1.0 else self.tau * y
+
+        kept = keep is not None and keep < x.shape[1]
+        a = self.time(self.tn(x), time_mask, pos, keep if kept else None)
+        x = (x[:, -keep:] if kept else x) + res(a)
         if self.variate is not None and isinstance(var_mask, str):  # "solo": every row alone in its series
-            x = x + t * self.variate.self_only(self.vn(x))
+            x = x + res(self.variate.self_only(self.vn(x)))
         elif self.variate is not None:
             y = self.vn(x).transpose(0, 1)  # (L, R, d): attend across rows at each patch
-            x = x + t * self.variate(y, var_mask, None).transpose(0, 1)
-        return x + t * self.ff(self.fn(x))
+            x = x + res(self.variate(y, var_mask[-keep:] if kept else var_mask, None).transpose(0, 1))
+        return x + res(self.ff(self.fn(x)))
 
 
 class ChakraTSNet(nn.Module):
@@ -268,9 +297,11 @@ class ChakraTSNet(nn.Module):
         return m | torch.eye(n, dtype=torch.bool, device=valid.device)
 
     # ---- forward --------------------------------------------------------------------------------------------------
-    def forward(self, values: torch.Tensor, group: torch.Tensor, role: torch.Tensor, patch: int | None = None):
+    def forward(self, values: torch.Tensor, group: torch.Tensor, role: torch.Tensor, patch: int | None = None, keep: int | None = None):
         """values (R, T) with NaN = unobserved, T a multiple of `patch`; group, role (R,). Returns the squashed quantiles
-        (R, N, P, Q), token n forecasting patch n + 1, and the per-patch loc / scale / ok of the frame they are in."""
+        (R, N, P, Q), token n forecasting patch n + 1, and the per-patch loc / scale / ok of the frame they are in.
+        keep: the caller reads only the last `keep` tokens' quantiles; the last block and the head skip the others
+        (zeros there)."""
         p = patch or self.cfg.patch
         observed = torch.isfinite(values)
         values = torch.nan_to_num(values)
@@ -278,23 +309,35 @@ class ChakraTSNet(nn.Module):
         z, loc, sc, ok = self.scale(values, observed, role_p, p)
         x = self.tokens(z, observed, role_p, p)
         pos, valid = self.positions(observed, group, p)
-        r = x.shape[0]
-        tm = self.time_mask(valid, role_p)[:, None]
+        r, n = x.shape[0], x.shape[1]
+        # valid is a suffix of each row (from its first observed patch on). Without known-future rows and with every row
+        # starting at the same patch s, the time mask is exactly causal on tokens s..n-1 and tokens before s are read by
+        # nobody at inference: run the blocks on that slice with the causal kernel and give the unread prefix zeros. With
+        # gradients on (fine-tuning) the token before s still feeds the loss, so a prefix keeps the masked path.
+        start = torch.where(valid.any(-1), valid.float().argmax(-1), n)
+        s = int(start[0])
+        causal = s < n and not bool((role == FUTURE).any()) and bool((start == s).all()) and (s == 0 or not torch.is_grad_enabled())
+        if causal:
+            x, pos, valid = x[:, s:], pos[:, s:], valid[:, s:]
+        tm = None if causal else self.time_mask(valid, role_p)[:, None]
         if bool((torch.bincount(group)[group] == 1).all()):
             vm = "solo"
         else:
             eye = torch.eye(r, dtype=torch.bool, device=x.device)
             vm = ((self.firewall(group, role)[None] & valid.T[:, None, :]) | eye)[:, None].contiguous()
-        x = self._blocks(x, tm, pos, vm)
-        return self._head(x, p), loc, sc, ok
+        out = self._head(self._blocks(x, tm, pos, vm, keep), p)
+        if out.shape[1] < n:  # an unread prefix (tokens before s, tokens before the kept ones): zeros
+            out = torch.cat([out.new_zeros(r, n - out.shape[1], *out.shape[2:]), out], 1)
+        return out, loc, sc, ok
 
-    def _blocks(self, x, tm, pos, vm):
+    def _blocks(self, x, tm, pos, vm, keep=None):
         pos = rope_tables(pos, self.cfg.d // self.cfg.heads, self.cfg.xpos, self.cfg.xpos_span)
         skips, first_pop = [], len(self.blocks) - self.n_skip
+        last = len(self.blocks) - 1
         for i, blk in enumerate(self.blocks):
             if i >= first_pop:
                 x = x + self.skip_gain[i - first_pop] * skips.pop()
-            x = blk(x, tm, pos, vm)
+            x = blk(x, tm, pos, vm, keep if i == last else None)
             if i < self.n_skip:
                 skips.append(x)
         return x

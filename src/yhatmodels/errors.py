@@ -6,7 +6,7 @@ class YHatModelsError(Exception):
 
 
 class LicenseNotAcceptedError(YHatModelsError):
-    """The model's license has not been accepted yet (see yhatmodels.accept_license)."""
+    """Kept for code that catches it; since 0.1.4 no license step blocks a download, so yhatmodels no longer raises it."""
 
 
 class ModelLoadError(YHatModelsError):

@@ -34,10 +34,13 @@ ID_NAMES = ("unique_id", "id", "item_id", "series_id")  # DataFrame columns foun
 TIME_NAMES = ("ds", "timestamp", "time", "date", "datetime")
 TARGET_NAMES = ("y", "target", "value")
 # fast: the model's own patch size; pro: every patch size it reads, averaged, for horizons up to 400 steps (longer ones are
-# forecast better at its own size). Both decode 48 patches per pass (one pass covers 768 steps at patch 16).
+# forecast better at its own size). Both decode 48 patches per pass (one pass covers 768 steps at patch 16). pro_lite: pro
+# with the finer patch sizes reading at most 1,024 tokens of history (20-60 % faster on mid-length histories; skill and WIS
+# level with pro on our out-of-benchmark and energy checks).
 DEFAULT_PRESETS = {
     "fast": {"multi_scale": False, "step_patches": 48},
     "pro": {"multi_scale": True, "multi_scale_max_h": 400, "step_patches": 48},
+    "pro_lite": {"multi_scale": True, "multi_scale_max_h": 400, "step_patches": 48, "fine_tokens": 1024},
 }
 # arguments of the SDK's forecast() that only the hosted ChakraTS has: refused by name
 HOSTED_ONLY = {"static", "calendar", "mean", "samples", "seed", "season", "on_error", "history", "mask_columns", "store", "tune", "model"}
@@ -132,14 +135,13 @@ class ChakraTS:
         local_files_only: bool = False,
     ) -> ChakraTS:
         """A released model's short name (see yhatmodels.list_models()), a Hugging Face repo id, or a local folder
-        (config.json + weights). Weights under a non-open license need it accepted before the first download: once per
-        person with a yhatlabs.com account for YHat Labs' models (the browser opens; YHAT_MODELS_TOKEN in CI), else
-        with yhatmodels.accept_license.
+        (config.json + weights). Weights under a non-open license (ChakraTS-OS-10M: non-commercial) name their license
+        on the first download: downloading or using them means you agree to it. No account is needed.
 
         token: a Hugging Face token (private repositories). accept_license: True when the user has read and accepts the
-        model's license through other means, e.g. a library's own license-acceptance setting; no account step then.
-        license_token: a yhatlabs.com license token instead of YHAT_MODELS_TOKEN. local_files_only: load from the Hugging
-        Face cache only, never download (an error names what is missing)."""
+        model's license, e.g. through a library's own license setting; the download notice is then not shown.
+        license_token: ignored (yhatmodels 0.1.3 and earlier checked a yhatlabs.com license token). local_files_only:
+        load from the Hugging Face cache only, never download (an error names what is missing)."""
         loaded = load(model, "forecasting", revision, token, accept_license=accept_license, license_token=license_token,
                       local_files_only=local_files_only)  # fmt: skip
         out = cls(loaded.net, loaded.config, device)  # type: ignore[arg-type]
@@ -313,8 +315,9 @@ class ChakraTS:
         quantiles: levels in (0, 1) (default 0.1, 0.5, 0.9), or "all" for every level the model produces.
         level: central intervals by width in percent, e.g. [80, 95], instead of quantiles (the median comes with them).
         preset: "fast" reads a series at the model's own patch size; "pro" also at every other patch size it was trained
-            on and averages the forecasts (slower; helps most with covariates and short horizons). A model's config.json
-            sets its default (ChakraTS-OS-10M: "pro") and may add presets.
+            on and averages the forecasts (slower; helps most with covariates and short horizons); "pro_lite" is "pro" with
+            the finer patch sizes reading only the recent history (faster on long histories, about as accurate). A model's
+            config.json sets its default (ChakraTS-OS-10M: "pro") and may add presets.
         max_context: read at most this many of the last steps of each history (default and upper bound: the model's
             window, 32,768 for ChakraTS-OS-10M). 8192 makes "pro" several times faster on CPU for long histories: the finer patch sizes, the
             slow part, then read only histories up to a quarter (patch 4), half (patch 8) of it.
@@ -552,11 +555,11 @@ class ChakraTS:
                         f"known covariates need their values over the next {h} steps: give `future`, or keep those rows in the data"
                         f" after the last observed target ({name} has none)"
                     )
-                rows = rows.assign(**{time_col: pd.to_datetime(rows[time_col])}).set_index(time_col).reindex(ahead)
-                if (gaps := rows[known].isna().all(axis=1)).any():
-                    raise ValueError(
-                        f"{name}: no known-covariate values for {int(gaps.sum())} of the next {h} steps (first {gaps.index[gaps][0]})"
-                    )
+                rows = rows.assign(**{time_col: pd.to_datetime(rows[time_col])}).set_index(time_col)
+                # a step with no row is an error; a row with missing values is missing data, as in the array API (#9)
+                if len(absent := ahead.difference(rows.index)):
+                    raise ValueError(f"{name}: no known-covariate row for {len(absent)} of the next {h} steps (first {absent[0]})")
+                rows = rows[~rows.index.duplicated(keep="last")].reindex(ahead)
                 kcov.append({c: np.concatenate([hist[c].to_numpy(), rows[c].to_numpy()]) for c in known})
             else:
                 kcov.append(None)

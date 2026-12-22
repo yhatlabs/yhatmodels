@@ -44,12 +44,14 @@ class Predictor:
         qcap: float | None = None,
         step_patches: int = 32,
         fp32: bool = False,
+        fine_tokens: int | None = None,
     ) -> None:
         self.model, self.device, self.max_context = model.eval().to(device), device, max_context
         self.flip, self.clip, self.snap = flip, clip, snap
         self.multi_scale, self.qcap, self.step_patches = multi_scale, qcap, step_patches
         self.multi_scale_max_h = multi_scale_max_h
         self.fp32 = fp32  # CUDA only: fp32 maths instead of the bf16 autocast the model was trained in
+        self.fine_tokens = fine_tokens  # experimental, off by default: finer patch sizes read at most this many tokens
         self.patch: int | None = None  # the size being decoded (None = the model's own)
 
     @property
@@ -69,10 +71,13 @@ class Predictor:
         """-> per series, (n_target, horizon, len(levels)) raw-scale quantiles."""
         series = [trim_leading_missing(s) for s in series]
         native = np.array(self.cfg.levels)
-        out = self._native(series, horizon)
         hists = [np.atleast_2d(s.target) for s in series]
+        if self.flip:  # the series and their mirrors in the same passes: each is its own group, so neither reads the other
+            both = self._native(series + [Series(-np.atleast_2d(s.target), s.past, s.future) for s in series], horizon)
+            out, mirrored = both[: len(series)], both[len(series) :]
+        else:
+            out = self._native(series, horizon)
         if self.flip:
-            mirrored = self._native([Series(-np.atleast_2d(s.target), s.past, s.future) for s in series], horizon)
             for i, (q, m, h) in enumerate(zip(out, mirrored, hists, strict=True)):
                 use = np.ones(h.shape[0], bool) if self.flip == "all" else _row_min(h) != 0
                 avg = 0.5 * (q - m[..., ::-1])  # level k of x <-> level 1 - k of -x (symmetric grid)
@@ -128,7 +133,10 @@ class Predictor:
     def _one_pass(self, series: list[Series], h: int) -> list[np.ndarray]:
         p = self.p
         hp = -(-h // p)
-        budget = max(p, (self._max_ctx(p) // p - hp) * p)  # context + horizon stay inside the trained window
+        window = self._max_ctx(p)
+        if self.fine_tokens is not None and p < self.cfg.patch:
+            window = min(window, self.fine_tokens * p)
+        budget = max(p, (window // p - hp) * p)  # context + horizon stay inside the trained window
         ctx_len = min(budget, max(s.target.shape[-1] for s in series))
         n_ctx = -(-ctx_len // p)
         width = (n_ctx + hp) * p
@@ -152,9 +160,9 @@ class Predictor:
         v = torch.tensor(np.stack(rows), device=self.device, dtype=dtype)
         g = torch.tensor(group, device=self.device)
         r = torch.tensor(role, device=self.device)
-        cuda = str(self.device).startswith("cuda")
-        with torch.autocast("cuda", dtype=torch.bfloat16, enabled=cuda and not self.fp32 and dtype == torch.float32):
-            pred, loc, sc, _ = self.model(v, g, r, patch=self.patch)
+        bf16 = _bf16_native(self.device) and not self.fp32 and dtype == torch.float32
+        with torch.autocast("cuda", dtype=torch.bfloat16, enabled=bf16):
+            pred, loc, sc, _ = self.model(v, g, r, patch=self.patch, keep=hp + 1)  # tokens cut .. the end
         cut = n_ctx - 1  # the last context token forecasts the horizon, in its own frame
         q = pred[:, cut : cut + hp].reshape(len(rows), hp * p, -1)[:, :h]
         if self.qcap is not None:
@@ -163,6 +171,14 @@ class Predictor:
         raw = (lo + s_ * unsquash(q)).float().cpu().numpy()
         own = np.array(owner)
         return [raw[own == gi] for gi in range(len(series))]
+
+
+def _bf16_native(device) -> bool:
+    """bf16 autocast only on NVIDIA GPUs that compute in bf16 (Ampere, compute capability 8, and later). Older ones (T4,
+    V100) emulate it many times slower than fp32, so they run fp32: as accurate, and faster there."""
+    if not str(device).startswith("cuda"):
+        return False
+    return torch.cuda.get_device_capability(torch.device(device))[0] >= 8
 
 
 def trim_leading_missing(s: Series) -> Series:

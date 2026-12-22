@@ -56,7 +56,7 @@ def _cols(p: argparse.ArgumentParser) -> None:
 def _model_opts(p: argparse.ArgumentParser) -> None:
     p.add_argument("--model", default="ChakraTS-OS-10M", help="a released model's name, a Hugging Face repo id or a local folder")
     p.add_argument("--device", help="cuda, mps or cpu (default: the best available)")
-    p.add_argument("--preset", help="fast or pro (default: the model's own)")
+    p.add_argument("--preset", help="pro, pro_lite or fast (default: the model's own)")
     p.add_argument("--cross-series", nargs="?", type=int, const=16, default=None, metavar="N",
                    help="read single-target series without covariates N at a time (default N: 16)")  # fmt: skip
 
@@ -86,9 +86,7 @@ def _parser() -> argparse.ArgumentParser:
     t.add_argument("-o", "--output", required=True, help="folder for the tuned model (load it with --model FOLDER)")
     _cols(t), _model_opts(t)
     sub.add_parser("models", help="the released models, their tasks and licenses")
-    a = sub.add_parser(
-        "accept-license", help="accept a model's license before its first download (YHat Labs models: with a yhatlabs.com account)"
-    )
+    a = sub.add_parser("accept-license", help="record that you have read and accept a model's license (hides its download notice)")
     a.add_argument("model")
     return ap
 

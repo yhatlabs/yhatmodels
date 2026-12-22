@@ -97,6 +97,20 @@ def test_dataframes_check_their_columns_and_future_rows(model):
         model.forecast(df, 5, known=["price"])
 
 
+def test_missing_future_covariate_values_are_missing_data_and_absent_rows_an_error(model):
+    # #9: a future row with a NaN value is read as missing, as the array API does; a step with no row raises
+    pd = pytest.importorskip("pandas")
+    ts = pd.date_range("2026-01-01", periods=100, freq="D")
+    df = pd.DataFrame({"item_id": 0, "timestamp": ts, "target": _series(100, 0), "price": np.arange(100.0)})
+    nxt = pd.date_range("2026-04-11", periods=6, freq="D")
+    prices = [100.0, np.nan, 102.0, np.nan, 104.0, 105.0]
+    out = model.forecast(df, 6, quantiles=(0.5,), known=["price"], future=pd.DataFrame({"item_id": 0, "timestamp": nxt, "price": prices}))
+    arrays = model.forecast([df.target.to_numpy()], 6, quantiles=(0.5,), known=[{"price": np.r_[df.price.to_numpy(), prices]}])
+    assert np.allclose(out["median"].to_numpy(), arrays[0][:, 0])
+    with pytest.raises(ValueError, match="no known-covariate row for 1 of the next 6 steps"):
+        model.forecast(df, 6, known=["price"], future=pd.DataFrame({"item_id": 0, "timestamp": nxt[:5], "price": 1.0}))
+
+
 def test_long_histories_fill_a_pass_with_fewer_rows():
     def lengths(chunks):
         return [len(c) for c in chunks]

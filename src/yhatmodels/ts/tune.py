@@ -25,7 +25,7 @@ from torch.nn.utils import parametrize
 from yhatmodels.ts.architectures.chakrats_v1 import FUTURE, TARGET
 from yhatmodels.ts.covariates import rows as covariate_rows
 from yhatmodels.ts.evaluate import DECILES, season_for
-from yhatmodels.ts.predictor import Predictor, Series
+from yhatmodels.ts.predictor import Predictor, Series, _bf16_native
 from yhatmodels.ts.scaling import squash
 
 RANK, ALPHA, LR, BATCH, CTX = (
@@ -124,7 +124,7 @@ def _loss(net, values, group, role, device) -> torch.Tensor:
     g = torch.tensor(group, device=device, dtype=torch.long)
     ro = torch.tensor(role, device=device, dtype=torch.long)
     p = net.cfg.patch
-    with torch.autocast("cuda", dtype=torch.bfloat16, enabled=str(device).startswith("cuda")):
+    with torch.autocast("cuda", dtype=torch.bfloat16, enabled=_bf16_native(device)):
         pred, loc, sc, ok = net(x, g, ro)
     r, t = x.shape
     obs = torch.isfinite(x).view(r, t // p, p)

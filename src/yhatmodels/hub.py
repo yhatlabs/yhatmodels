@@ -43,8 +43,8 @@ def resolve(
     local_files_only: bool = False,
 ) -> Path:
     """A local folder as it is; otherwise a released model's short name or a Hugging Face repo id: the copy already in
-    the Hugging Face cache (no network: downloaded before means accepted before), else downloaded after its license has
-    been accepted when the license asks for that (yhatmodels.licensing). Returns the folder."""
+    the Hugging Face cache (no network), else downloaded, a non-open license named first (yhatmodels.licensing).
+    Returns the folder."""
     path = Path(model).expanduser()
     if path.is_dir():
         if not (path / CONFIG).exists() or not ((path / WEIGHTS).exists() or (path / INDEX).exists()):

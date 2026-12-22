@@ -24,7 +24,7 @@ def test_shapes_follow_the_input(model):
     assert [q.shape for q in out] == [(10, 3), (3, 10, 3)]  # each series as it came
 
 
-@pytest.mark.parametrize("preset", ["fast", "pro"])
+@pytest.mark.parametrize("preset", ["fast", "pro", "pro_lite"])
 @pytest.mark.parametrize("cross_series", [False, 4])
 def test_presets_and_groups_give_monotone_finite_quantiles(model, preset, cross_series):
     r = np.random.default_rng(1)
