@@ -5,7 +5,8 @@
 <p align="center">
   <a href="https://pypi.org/project/yhatmodels/"><img alt="PyPI" src="https://img.shields.io/pypi/v/yhatmodels?color=6b5e4b"></a>
   <a href="https://pepy.tech/projects/yhatmodels"><img alt="Downloads" src="https://img.shields.io/pepy/dt/yhatmodels?label=downloads&color=6b5e4b"></a>
-  <a href="https://pypi.org/project/yhatmodels/"><img alt="Python 3.10 to 3.13" src="https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12%20%7C%203.13-6b5e4b"></a>
+  <a href="https://pypi.org/project/yhatmodels/"><img alt="Python 3.10 to 3.14" src="https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12%20%7C%203.13%20%7C%203.14-6b5e4b"></a>
+  <a href="https://yhatlabs.com/models/docs/open-models"><img alt="Documentation" src="https://img.shields.io/badge/docs-yhatlabs.com-6b5e4b"></a>
   <a href="https://huggingface.co/yhatlabs/ChakraTS-OS-10M"><img alt="Model on Hugging Face" src="https://img.shields.io/badge/%F0%9F%A4%97%20model-ChakraTS--OS--10M-FFD21E"></a>
   <a href="https://colab.research.google.com/github/yhatlabs/yhatlabs-cookbook/blob/main/getting-started/chakrats-os-10m.ipynb"><img alt="Open in Colab" src="https://colab.research.google.com/assets/colab-badge.svg"></a>
 </p>
@@ -143,7 +144,8 @@ yhatmodels forecast sales.csv --h 7 --known price,promo --level 80,95 -o forecas
 yhatmodels evaluate sales.csv --h 7 --windows 3
 ```
 
-Every option is in the [usage guide](https://github.com/yhatlabs/yhatmodels/blob/main/docs/usage.md).
+Every option is in the [documentation](https://yhatlabs.com/models/docs/open-models), also as one page in the
+[usage guide](https://github.com/yhatlabs/yhatmodels/blob/main/docs/usage.md).
 
 ## Results
 
