@@ -86,9 +86,7 @@ def _parser() -> argparse.ArgumentParser:
     t.add_argument("-o", "--output", required=True, help="folder for the tuned model (load it with --model FOLDER)")
     _cols(t), _model_opts(t)
     sub.add_parser("models", help="the released models, their tasks and licenses")
-    a = sub.add_parser(
-        "accept-license", help="accept a model's license before its first download (YHat Labs models: with a yhatlabs.com account)"
-    )
+    a = sub.add_parser("accept-license", help="record that you have read and accept a model's license (hides its download notice)")
     a.add_argument("model")
     return ap
 

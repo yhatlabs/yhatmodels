@@ -6,8 +6,8 @@ import numpy as np
 import pytest
 
 import yhatmodels
-from yhatmodels import ChakraTS
-from yhatmodels.errors import LicenseNotAcceptedError, ModelLoadError
+from yhatmodels import ChakraTS, licensing
+from yhatmodels.errors import ModelLoadError
 from yhatmodels.licensing import is_accepted
 from yhatmodels.ts.architectures.chakrats_v1 import Config
 
@@ -55,20 +55,45 @@ def _copy(src, dst, **config_changes):
     return dst
 
 
-def test_weights_under_an_open_licence_need_no_acceptance(tiny_model_dir, tmp_path, monkeypatch):
+@pytest.fixture
+def repos(tiny_model_dir, tmp_path, monkeypatch):
     import huggingface_hub
 
     monkeypatch.setenv("YHATMODELS_CACHE", str(tmp_path / "cache"))
     monkeypatch.delenv("YHATMODELS_ACCEPT_LICENSE", raising=False)
-    open_repo = _copy(tiny_model_dir, tmp_path / "open", license="apache-2.0")
-    closed_repo = _copy(tiny_model_dir, tmp_path / "closed", license="some-research-licence")
-    repos = {"someone/open-model": open_repo, "someone/closed-model": closed_repo}
-    monkeypatch.setattr(huggingface_hub, "snapshot_download", fake_hub(repos))
-    assert ChakraTS.from_pretrained("someone/open-model", device="cpu").config["license"] == "apache-2.0"
-    with pytest.raises(LicenseNotAcceptedError):
+    monkeypatch.setattr(licensing, "_noticed", set())
+    found = {
+        "someone/open-model": _copy(tiny_model_dir, tmp_path / "open", license="apache-2.0"),
+        "someone/closed-model": _copy(tiny_model_dir, tmp_path / "closed", license="some-research-licence"),
+        "yhatlabs/ChakraTS-OS-10M": _copy(tiny_model_dir, tmp_path / "chakra", license="chakra-nc-1.0"),
+    }
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", fake_hub(found))
+    return found
+
+
+def _notices(caplog):
+    return [r.getMessage() for r in caplog.records if r.name == "yhatmodels" and "agree to it" in r.getMessage()]
+
+
+def test_a_non_open_licence_downloads_with_a_notice_and_no_account(repos, caplog):
+    # downloading means agreeing to the license, as on Hugging Face: no account, no prompt, the license named once
+    with caplog.at_level("WARNING", logger="yhatmodels"):
+        assert ChakraTS.from_pretrained("someone/open-model", device="cpu").config["license"] == "apache-2.0"
+        assert not _notices(caplog)
+        assert ChakraTS.from_pretrained("ChakraTS-OS-10M", device="cpu").config["license"] == "chakra-nc-1.0"
+        ChakraTS.from_pretrained("ChakraTS-OS-10M", device="cpu")
+        assert ChakraTS.from_pretrained("someone/closed-model", device="cpu")
+    chakra, other = _notices(caplog)  # once per model and process
+    assert "Chakra Non-Commercial Model License" in chakra and "huggingface.co/yhatlabs/ChakraTS-OS-10M" in chakra
+    assert "some-research-licence" in other
+
+
+def test_accepting_the_licence_hides_the_notice(repos, caplog, monkeypatch):
+    with caplog.at_level("WARNING", logger="yhatmodels"):
+        ChakraTS.from_pretrained("ChakraTS-OS-10M", device="cpu", accept_license=True)
+        yhatmodels.accept_license("someone/closed-model")
         ChakraTS.from_pretrained("someone/closed-model", device="cpu")
-    monkeypatch.setattr(huggingface_hub, "snapshot_download", fake_hub(repos, cached={"someone/closed-model"}))
-    assert ChakraTS.from_pretrained("someone/closed-model", device="cpu")  # downloaded before: accepted before
+    assert not _notices(caplog)
 
 
 def fake_hub(repos, cached=()):

@@ -34,8 +34,8 @@ fev-bench (see [Results](https://github.com/yhatlabs/yhatmodels#results)).
 pip install yhatmodels
 ```
 
-Load the model. The first time, your browser opens to accept the [model license](https://github.com/yhatlabs/yhatmodels#license)
-once, with a free yhatlabs.com account, and the model (42 MB) downloads:
+Load the model. The first time, the model (42 MB) downloads; its weights are under a non-commercial
+[license](https://github.com/yhatlabs/yhatmodels#license), which you agree to by downloading or using them:
 
 ```python
 from yhatmodels import ChakraTS
@@ -200,19 +200,14 @@ weights are under the [Chakra Non-Commercial Model License](https://yhatlabs.com
 personal use, evaluation for up to 90 days and data science competitions. For commercial use, use the
 [YHat Labs API](https://github.com/yhatlabs/yhatlabs-python) or write to [licensing@yhatlabs.com](mailto:licensing@yhatlabs.com).
 
-The first download asks you to accept the license once, with a free yhatlabs.com account:
-
-- **On your computer:** your browser opens; sign in or create an account, accept, and the download starts.
-- **Over SSH:** the terminal shows a link; open it anywhere and paste back the token it shows.
-- **In a notebook on another machine** (a remote Jupyter server, a dev container): open the second link it prints on
-  your own computer, then set `YHAT_MODELS_TOKEN` to the token the page shows.
-- **In CI or scripts:** set `YHAT_MODELS_TOKEN` (from [yhatlabs.com/models/license](https://yhatlabs.com/models/license)),
-  or run `yhatmodels accept-license ChakraTS-OS-10M` once.
+By downloading or using the weights you agree to their license, as with other models on Hugging Face: there is no
+account and no sign-up. The first download names the license once; `accept_license=True` (for libraries with their own
+license setting), `YHATMODELS_ACCEPT_LICENSE=1` or `yhatmodels accept-license ChakraTS-OS-10M` record that you have read
+it and hide that notice.
 
 ## Questions
 
-**Does my data leave my computer?** No. The only call to YHat Labs is the license check before the first download, which
-sends your token and nothing else.
+**Does my data leave my computer?** No. yhatmodels makes no calls to YHat Labs; the weights download from Hugging Face.
 
 **Can I use it offline?** Yes. Once downloaded, the weights stay in the Hugging Face cache and later runs need no network.
 

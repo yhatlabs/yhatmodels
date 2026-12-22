@@ -132,14 +132,13 @@ class ChakraTS:
         local_files_only: bool = False,
     ) -> ChakraTS:
         """A released model's short name (see yhatmodels.list_models()), a Hugging Face repo id, or a local folder
-        (config.json + weights). Weights under a non-open license need it accepted before the first download: once per
-        person with a yhatlabs.com account for YHat Labs' models (the browser opens; YHAT_MODELS_TOKEN in CI), else
-        with yhatmodels.accept_license.
+        (config.json + weights). Weights under a non-open license (ChakraTS-OS-10M: non-commercial) name their license
+        on the first download: downloading or using them means you agree to it. No account is needed.
 
         token: a Hugging Face token (private repositories). accept_license: True when the user has read and accepts the
-        model's license through other means, e.g. a library's own license-acceptance setting; no account step then.
-        license_token: a yhatlabs.com license token instead of YHAT_MODELS_TOKEN. local_files_only: load from the Hugging
-        Face cache only, never download (an error names what is missing)."""
+        model's license, e.g. through a library's own license setting; the download notice is then not shown.
+        license_token: ignored (yhatmodels 0.1.3 and earlier checked a yhatlabs.com license token). local_files_only:
+        load from the Hugging Face cache only, never download (an error names what is missing)."""
         loaded = load(model, "forecasting", revision, token, accept_license=accept_license, license_token=license_token,
                       local_files_only=local_files_only)  # fmt: skip
         out = cls(loaded.net, loaded.config, device)  # type: ignore[arg-type]
@@ -555,9 +554,7 @@ class ChakraTS:
                 rows = rows.assign(**{time_col: pd.to_datetime(rows[time_col])}).set_index(time_col)
                 # a step with no row is an error; a row with missing values is missing data, as in the array API (#9)
                 if len(absent := ahead.difference(rows.index)):
-                    raise ValueError(
-                        f"{name}: no known-covariate row for {len(absent)} of the next {h} steps (first {absent[0]})"
-                    )
+                    raise ValueError(f"{name}: no known-covariate row for {len(absent)} of the next {h} steps (first {absent[0]})")
                 rows = rows[~rows.index.duplicated(keep="last")].reindex(ahead)
                 kcov.append({c: np.concatenate([hist[c].to_numpy(), rows[c].to_numpy()]) for c in known})
             else:

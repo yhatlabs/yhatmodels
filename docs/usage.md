@@ -133,10 +133,9 @@ model.quantile_levels  # the 21 native levels, increasing
 q = model.quantiles(target, h, past=past, future=future)  # (B, C, L), (B, P, L), (B, F, L + h) -> (B, C, h, Q)
 ```
 
-- `YHATMODELS_NONINTERACTIVE=1` never opens a browser or waits for a person (docs builds, executed notebooks, test
-  suites): without an accepted license it fails at once with the steps.
-- `license_token=` passes a yhatlabs.com license token in place of `YHAT_MODELS_TOKEN`; `token=` stays the Hugging Face
-  token.
+- Nothing waits for a person or needs an account: downloading means agreeing to the license, and the first download
+  names it once (`accept_license=True` hides that notice). `license_token=` is accepted and ignored (0.1.3 and earlier
+  checked a yhatlabs.com token); `token=` stays the Hugging Face token.
 - A model pickles with its weights on CPU, so it unpickles on a machine without the GPU it ran on.
 - Leading missing values (padding series to one length) don't change a forecast.
 - `forecast()` returns the requested levels sorted and without duplicates; reorder them in the wrapper if your API

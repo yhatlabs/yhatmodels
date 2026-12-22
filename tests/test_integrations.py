@@ -8,7 +8,7 @@ import pytest
 import torch
 
 import yhatmodels
-from yhatmodels import ChakraTS, LicenseNotAcceptedError, ModelLoadError, account, hub, licensing
+from yhatmodels import ChakraTS, LicenseNotAcceptedError, ModelLoadError, hub, licensing
 from yhatmodels.ts.predictor import Series, trim_leading_missing
 
 
@@ -87,27 +87,15 @@ def test_float64_network_still_forecasts():
     assert out.dtype == torch.float64
 
 
-def test_explicit_acceptance_skips_the_account_step(monkeypatch):
+def test_explicit_acceptance_and_a_license_token_never_block(monkeypatch, caplog):
+    # libraries pass their own license setting (accept_license) or an old license token: neither is needed nor checked
     monkeypatch.delenv("YHATMODELS_ACCEPT_LICENSE", raising=False)
-    monkeypatch.setattr(account, "ensure_license", lambda *a, **k: pytest.fail("no account step after explicit acceptance"))
-    licensing.ensure_accepted("yhatlabs/ChakraTS-OS-10M", "chakra-nc-1.0", accept=True)
-    monkeypatch.setenv("YHATMODELS_ACCEPT_LICENSE", "1")
-    licensing.ensure_accepted("yhatlabs/ChakraTS-OS-10M", "chakra-nc-1.0")
-
-
-def test_license_token_by_argument(monkeypatch):
-    monkeypatch.delenv("YHATMODELS_ACCEPT_LICENSE", raising=False)
-    seen = []
-    monkeypatch.setattr(account, "check", lambda token, lic: seen.append(token) or "accepted")
-    monkeypatch.setattr(account, "_accepted", set())
-    licensing.ensure_accepted("yhatlabs/ChakraTS-OS-10M", "chakra-nc-1.0", token="yhm_from_argument")
-    assert seen == ["yhm_from_argument"]
-
-
-def test_noninteractive_never_waits(monkeypatch):
-    monkeypatch.setenv("YHATMODELS_NONINTERACTIVE", "1")
-    monkeypatch.setattr(account, "_in_notebook", lambda: True)
-    assert account.obtain_token("chakra-nc-1.0", "ChakraTS-OS-10M", "intro") is None
+    monkeypatch.setattr(licensing, "_noticed", set())
+    with caplog.at_level("WARNING", logger="yhatmodels"):
+        licensing.ensure_accepted("yhatlabs/ChakraTS-OS-10M", "chakra-nc-1.0", accept=True)
+        assert not caplog.records
+        licensing.ensure_accepted("yhatlabs/ChakraTS-OS-10M", "chakra-nc-1.0", token="yhm_old_token")
+    assert len(caplog.records) == 1  # the notice, nothing raised
 
 
 def test_cache_only_says_so_before_any_license_step(monkeypatch):

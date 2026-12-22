@@ -1,8 +1,8 @@
 #  Copyright (c) 2026 Forum Software, Inc. (YHat Labs). Licensed under the Apache License, Version 2.0.
 """Models released by YHat Labs: the short name, the Hugging Face repository, the task and the weights license.
 
-Knowing the license here lets yhatmodels ask for acceptance before any download (for these models, once per person with
-a yhatlabs.com account: yhatmodels.account); a model that is not listed is read from its config.json first.
+Knowing the license here lets yhatmodels name it before any download (yhatmodels.licensing); a model that is not listed
+is read from its config.json first.
 """
 
 from __future__ import annotations
