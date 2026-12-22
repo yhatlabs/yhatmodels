@@ -56,7 +56,7 @@ def _cols(p: argparse.ArgumentParser) -> None:
 def _model_opts(p: argparse.ArgumentParser) -> None:
     p.add_argument("--model", default="ChakraTS-OS-10M", help="a released model's name, a Hugging Face repo id or a local folder")
     p.add_argument("--device", help="cuda, mps or cpu (default: the best available)")
-    p.add_argument("--preset", help="fast or pro (default: the model's own)")
+    p.add_argument("--preset", help="pro, pro_lite or fast (default: the model's own)")
     p.add_argument("--cross-series", nargs="?", type=int, const=16, default=None, metavar="N",
                    help="read single-target series without covariates N at a time (default N: 16)")  # fmt: skip
 

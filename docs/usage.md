@@ -45,7 +45,8 @@ fc = model.forecast(df, h=24, known=["price"], future=future)  # future: id, tim
   (the 21 levels the model produces, 0.01 to 0.99), or central intervals by width: `level=[80, 95]`.
 - **Presets:** `preset="pro"` (the default) reads the series at every patch size the model knows and averages the
   forecasts, for horizons up to 400 steps; `preset="fast"` reads it at the model's own patch size only, several times
-  faster on long histories.
+  faster on long histories; `preset="pro_lite"` is "pro" with the finer patch sizes reading only the latest 1,024
+  tokens of history, as accurate as "pro" on our checks and faster on long histories.
 - **Long histories on CPU:** `max_context=8192` reads the last 8,192 steps of each history instead of the model's
   32,768: "pro" is then several times faster on CPU for long histories, and forecasts can differ slightly from the full window.
 - **Related series:** `cross_series=True` reads single-target series without covariates 16 at a time (or pass a group
